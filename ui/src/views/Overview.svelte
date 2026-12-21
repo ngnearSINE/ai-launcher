@@ -224,7 +224,7 @@
   .tag {
     flex: none;
     padding: 1px 6px;
-    border-radius: 999px;
+    border-radius: var(--r-pill);
     font-size: var(--fs-12);
     line-height: 16px;
     color: var(--accent);

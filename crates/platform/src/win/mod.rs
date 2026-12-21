@@ -72,6 +72,19 @@ pub(crate) unsafe fn pv_string(s: &str) -> ::windows::core::Result<PROPVARIANT> 
     Ok(pv)
 }
 
+/// Window class name of `h`.
+pub(crate) fn class_of(h: ::windows::Win32::Foundation::HWND) -> String {
+    use ::windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut buf) } as usize;
+    String::from_utf16_lossy(&buf[..n.min(buf.len())])
+}
+
+/// Whether a window class is a taskbar (main or secondary monitor).
+pub(crate) fn is_taskbar_class(class: &str) -> bool {
+    class == "Shell_TrayWnd" || class == "Shell_SecondaryTrayWnd"
+}
+
 /// Initialises COM (apartment) for the calling thread; harmless if already initialised.
 /// Threads that touch window property stores or shortcuts call this once.
 pub fn com_init() {

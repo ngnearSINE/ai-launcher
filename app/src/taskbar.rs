@@ -46,7 +46,7 @@ pub fn app_id(instance_id: &str) -> String {
 
 pub fn relaunch_command(instance_id: &str) -> String {
     let exe = std::env::current_exe().unwrap_or_default();
-    format!("\"{}\" launch {}", exe.display(), instance_id)
+    format!("\"{}\" {}", exe.display(), crate::cli::launch_args(instance_id))
 }
 
 pub fn start_watcher(core: Arc<Core>) {

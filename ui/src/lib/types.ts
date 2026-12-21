@@ -220,6 +220,9 @@ export interface Instance {
   /** Organisations shown by default: the instance's own pick, else the ones no other instance
    *  signed in to the same account already stands for (decided by the launcher). */
   shownOrgs: string[]
+  /** Use of the tightest window (5-hour, weekly or monthly) in the first organisation shown;
+   *  higher = less headroom, null without numbers. Computed by the launcher. */
+  headroom: number | null
   appId: string
   taskbarNeedsRestart: boolean
 }
@@ -249,4 +252,8 @@ export interface Snapshot {
   configDir: string
   update: UpdateState
   availableWebApps: { appId: string; name: string; profile: string }[]
+  /** Instance colours offered in the colour picker (decided by the launcher). */
+  palette: string[]
+  /** Colour suggested for the next new instance (decided by the launcher). */
+  nextColor: string
 }

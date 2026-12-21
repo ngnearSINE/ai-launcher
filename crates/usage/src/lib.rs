@@ -14,6 +14,7 @@ pub mod codex;
 mod crypto;
 pub mod cursor;
 pub mod grok_cli;
+mod json;
 pub mod model;
 
 pub use model::*;

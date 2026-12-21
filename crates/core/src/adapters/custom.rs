@@ -61,7 +61,7 @@ impl AppAdapter for CustomAdapter {
 
     fn brand(&self, install: &Installation) -> Brand {
         Brand {
-            color: opt_str(install, "color").unwrap_or("#8E8E93").into(),
+            color: opt_str(install, "color").unwrap_or(DEFAULT_BRAND_COLOR).into(),
             letter: install.name.chars().next().unwrap_or('A').to_uppercase().to_string(),
             logo: "generic".into(),
         }

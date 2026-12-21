@@ -30,7 +30,8 @@ fn label(core: &Core, inst: &Instance) -> String {
 pub fn start_menu_path(core: &Core, inst: &Instance) -> PathBuf {
     core.env
         .config
-        .join("Microsoft/Windows/Start Menu/Programs/AI Launcher")
+        .join(launcher_platform::win::shortcut::START_MENU_PROGRAMS)
+        .join("AI Launcher")
         .join(format!("{}.lnk", safe_name(&label(core, inst))))
 }
 
@@ -59,7 +60,7 @@ pub fn create(core: &Core, id: &str, place: &str) -> Result<PathBuf, String> {
         app_exe.clone()
     };
     let app_id = crate::taskbar::app_id(&inst.id);
-    let args = format!("launch {}", inst.id);
+    let args = crate::cli::launch_args(&inst.id);
     shortcut::create(
         &path,
         &Shortcut {

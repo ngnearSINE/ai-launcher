@@ -374,7 +374,7 @@ fn roomiest_other(core: &Core, id: &str) -> Option<(String, i64)> {
         let data = &store.data;
         data.instances
             .iter()
-            .filter(|i| i.id != id && data.installations.iter().any(|x| x.id == i.installation_id && x.adapter == "claude" && x.present))
+            .filter(|i| i.id != id && data.is_present_claude(i))
             .map(|i| (i.id.clone(), i.alias.clone()))
             .collect()
     };

@@ -99,7 +99,7 @@ fn target(host: HWND) -> HWND {
         return cached;
     }
     unsafe extern "system" fn each(h: HWND, out: LPARAM) -> BOOL {
-        if super::dock::class_of(h) == "Chrome_RenderWidgetHostHWND" {
+        if super::class_of(h) == "Chrome_RenderWidgetHostHWND" {
             *(out.0 as *mut isize) = h.0 as isize;
             return false.into();
         }

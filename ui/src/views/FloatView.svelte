@@ -1,11 +1,11 @@
 <script lang="ts">
   import { flip } from 'svelte/animate'
   import { api } from '../lib/api'
-  import { instanceMenuItems, launch, openSettings, setHiddenInFloat } from '../lib/actions'
+  import { instanceMenuItems, openSettings, primary, setHiddenInFloat } from '../lib/actions'
   import { t } from '../lib/i18n.svelte'
   import { pct, until } from '../lib/format'
   import { popupNative } from '../lib/nativeMenu'
-  import { run, settings, ui, visibleInstances } from '../lib/state.svelte'
+  import { reducedMotion, run, settings, ui, visibleInstances } from '../lib/state.svelte'
   import { createSortable, mergeOrder } from '../lib/sortable.svelte'
   import { cliNote, levelOf, mainOrg, longLabel, ringBox, ringWindows, windowsOf } from '../lib/usage'
   import type { Instance } from '../lib/types'
@@ -97,9 +97,7 @@
     }
   })
 
-  function reduced() {
-    return s.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches
-  }
+  const reduced = reducedMotion
   function wake() {
     sc.active = true
     clearTimeout(fadeTimer)
@@ -141,10 +139,7 @@
     if (inst.running) parts.push(t('실행 중'))
     return parts.join('\n')
   }
-  function click(inst: Instance) {
-    if (inst.running) run(api.focus(inst.id))
-    else launch(inst)
-  }
+  const click = primary
   const openMain = () => api.showWindow('main')
   const hotkey = $derived(s.floatHotkeyEnabled ? ` (${s.floatHotkey})` : '')
 
@@ -216,7 +211,7 @@
             class:dim={s.floatDimIdle && !inst.running}
             class:sort-placeholder={sorter.st.dragging === inst.id}
             data-sort-id={inst.id}
-            animate:flip={{ duration: s.reduceMotion ? 0 : 200 }}
+            animate:flip={{ duration: reducedMotion() ? 0 : 200 }}
             onpointerdown={(e) => sorter.down(e, inst.id)}
             onclick={() => click(inst)}
             oncontextmenu={(e) => itemMenu(e, inst)}
@@ -430,7 +425,7 @@
     height: 18px;
     padding: 0 7px 0 5px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: var(--r-pill);
     background: color-mix(in srgb, var(--surface-solid) 92%, transparent);
     color: var(--text-2);
     font-size: var(--fs-12);

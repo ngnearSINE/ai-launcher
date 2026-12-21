@@ -18,15 +18,15 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetCursorPos, GetWindowRect, IsIconic, IsWindowVisible, PostMessageW, MINMAXINFO, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
+    EnumWindows, GetCursorPos, GetWindowRect, IsIconic, IsWindowVisible, PostMessageW, MINMAXINFO, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
     WM_GETMINMAXINFO, WM_MOVING, WM_NCLBUTTONDOWN, WM_SIZING,
 };
 
 use crate::snap::{drag_rect, snap, strip_sizing, Rect, Strip};
 
 const SUBCLASS_ID: usize = 0x4D41_474E; // "MAGN"
-/// Classes whose edges are the screen's anyway (desktop, taskbars) or never useful.
-const SKIP_CLASSES: &[&str] = &["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
+/// Classes whose edges are the screen's anyway (desktop) or never useful. Taskbars are skipped as well.
+const SKIP_CLASSES: &[&str] = &["Progman", "WorkerW"];
 
 /// Snap distance in logical px (0 = magnet off).
 static DIST: AtomicI32 = AtomicI32::new(12);
@@ -263,10 +263,8 @@ fn other_windows(me: HWND) -> Vec<Rect> {
         if cloaked != 0 {
             return true.into();
         }
-        let mut buf = [0u16; 64];
-        let n = unsafe { GetClassNameW(h, &mut buf) } as usize;
-        let class = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
-        if SKIP_CLASSES.contains(&class.as_str()) {
+        let class = super::class_of(h);
+        if SKIP_CLASSES.contains(&class.as_str()) || super::is_taskbar_class(&class) {
             return true.into();
         }
         let mut r = RECT::default();

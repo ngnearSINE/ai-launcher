@@ -88,6 +88,16 @@ pub struct Brand {
     pub logo: String,
 }
 
+/// Colour of an app that has no brand colour of its own.
+pub const DEFAULT_BRAND_COLOR: &str = "#8E8E93";
+
+impl Brand {
+    /// Brand of an installation whose adapter is not known.
+    pub fn unknown() -> Self {
+        Brand { color: DEFAULT_BRAND_COLOR.into(), letter: "?".into(), logo: "generic".into() }
+    }
+}
+
 /// Recognises the main process of one instance among running processes.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

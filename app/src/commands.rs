@@ -391,7 +391,7 @@ fn add_webapp(core: C, preset: Option<String>, name: Option<String>, url: Option
             None => {
                 let url = url.clone().filter(|u| u.starts_with("https://") || u.starts_with("http://")).ok_or("url-invalid")?;
                 let name = name.clone().filter(|n| !n.trim().is_empty()).ok_or("name-missing")?;
-                let mut i = webapp_install(&format!("webapp:{}", new_id()), name.trim(), &url, "web", "#8E8E93", &browser);
+                let mut i = webapp_install(&format!("webapp:{}", new_id()), name.trim(), &url, "web", launcher_core::DEFAULT_BRAND_COLOR, &browser);
                 i.source = launcher_core::InstallSource::Manual;
                 i
             }

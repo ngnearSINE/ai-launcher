@@ -102,11 +102,6 @@
     stroke-width: 1.4;
     stroke-linecap: round;
   }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
   @media (prefers-reduced-motion: reduce) {
     .spin .ring {
       animation-duration: 2.4s;

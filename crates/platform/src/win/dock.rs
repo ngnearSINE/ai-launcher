@@ -7,7 +7,7 @@ use windows::core::{BOOL, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, POINT, RECT};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, GetClassNameW, GetClientRect, GetParent, GetPropW, GetWindowLongW, GetWindowRect, IsWindow, RemovePropW, SetParent,
+    EnumWindows, FindWindowExW, GetClientRect, GetParent, GetPropW, GetWindowLongW, GetWindowRect, IsWindow, RemovePropW, SetParent,
     SetPropW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_NOZORDER, SWP_SHOWWINDOW, WS_CHILD, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
@@ -17,6 +17,7 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, TreeScope_Children, TreeScope_Descendants, UIA_AutomationIdPropertyId};
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SM_SWAPBUTTON};
 
+use super::{class_of, is_taskbar_class};
 use crate::dock_slot::DockMarks;
 use crate::snap::Rect;
 
@@ -26,12 +27,6 @@ const FRAME_BITS: i32 = 0x00CF_0000;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-pub(crate) fn class_of(h: HWND) -> String {
-    let mut buf = [0u16; 64];
-    let n = unsafe { GetClassNameW(h, &mut buf) } as usize;
-    String::from_utf16_lossy(&buf[..n.min(buf.len())])
 }
 
 fn rect_of(h: HWND) -> Option<Rect> {
@@ -44,8 +39,7 @@ fn rect_of(h: HWND) -> Option<Rect> {
 pub fn taskbars() -> Vec<(isize, Rect)> {
     unsafe extern "system" fn each(h: HWND, data: LPARAM) -> BOOL {
         let out = unsafe { &mut *(data.0 as *mut Vec<(isize, Rect)>) };
-        let c = class_of(h);
-        if c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" {
+        if is_taskbar_class(&class_of(h)) {
             if let Some(r) = rect_of(h) {
                 out.push((h.0 as isize, r));
             }
@@ -110,10 +104,7 @@ pub fn space(taskbar: isize) -> Option<TaskbarSpace> {
 /// Whether `hwnd` currently sits inside a taskbar.
 pub fn is_docked(hwnd: isize) -> bool {
     let p = unsafe { GetParent(HWND(hwnd as _)) }.unwrap_or_default();
-    !p.0.is_null() && {
-        let c = class_of(p);
-        c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd"
-    }
+    !p.0.is_null() && is_taskbar_class(&class_of(p))
 }
 
 /// Makes `hwnd` a child of `taskbar` at client `x`, `width` px wide and as tall as the taskbar.

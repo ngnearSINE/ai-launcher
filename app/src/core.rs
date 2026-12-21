@@ -20,6 +20,9 @@ use tauri::{AppHandle, Emitter};
 
 use crate::usage::UsageEntry;
 
+/// Folder under the OS config directory that holds the catalog and the log.
+pub const CONFIG_DIR_NAME: &str = "AI Launcher";
+
 /// What runs for one instance right now.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RunInfo {
@@ -59,7 +62,7 @@ pub struct Core {
 impl Core {
     pub fn new(app: AppHandle) -> Result<Self, String> {
         let env = Env::detect();
-        let config_dir = env.config.join("AI Launcher");
+        let config_dir = env.config.join(CONFIG_DIR_NAME);
         let store = Store::load(&config_dir.join("store.json")).map_err(|e| e.to_string())?;
         let (tx, rx) = channel();
         let http = launcher_usage::reqwest::Client::builder()
@@ -283,7 +286,7 @@ impl Core {
                 .data
                 .instances
                 .iter()
-                .filter(|i| store.data.installations.iter().any(|x| x.id == i.installation_id && x.adapter == "claude" && x.present))
+                .filter(|i| store.data.is_present_claude(i))
                 .map(|i| i.id.clone())
                 .collect()
         };

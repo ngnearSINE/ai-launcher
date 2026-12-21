@@ -10,7 +10,7 @@
   import { caps, keysOf } from '../lib/keymap.svelte'
   import { fold, sidebarOrder, sidebarSections, toggleFold, usageInstances } from '../lib/sidebar.svelte'
   import { createSortable, mergeOrder } from '../lib/sortable.svelte'
-  import { dialogs, installationOf, run, settings, ui } from '../lib/state.svelte'
+  import { dialogs, installationOf, reducedMotion, run, settings, ui } from '../lib/state.svelte'
   import type { Instance, Settings as S } from '../lib/types'
   import { cliNote, cliOf, isLaunching, levelOf, longLabel, mainOrg, needsText, shortLeft, statusOf, windowsOf } from '../lib/usage'
   import Icon from './Icon.svelte'
@@ -32,7 +32,7 @@
     enabled: () => s.sort === 'manual' && s.sidebarGroup === 'none' && !rail,
     scroller: () => listEl,
   })
-  const flipMs = $derived(s.reduceMotion ? 0 : 180)
+  const flipMs = () => (reducedMotion() ? 0 : 180)
 
   function select(inst: Instance) {
     ui.selected = inst.id
@@ -84,7 +84,7 @@
             tabindex="0"
             aria-selected={ui.selected === inst.id}
             title={rail ? rowTitle(inst) : (needsText(inst) ?? undefined)}
-            animate:flip={{ duration: flipMs }}
+            animate:flip={{ duration: flipMs() }}
             onpointerdown={(e) => sorter.down(e, inst.id)}
             onclick={() => select(inst)}
             ondblclick={() => primary(inst)}

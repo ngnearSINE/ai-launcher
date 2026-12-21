@@ -39,6 +39,13 @@ impl Default for StoreFile {
     }
 }
 
+impl StoreFile {
+    /// Whether the instance belongs to a Claude desktop installation that is present.
+    pub fn is_present_claude(&self, instance: &Instance) -> bool {
+        self.installations.iter().any(|x| x.id == instance.installation_id && x.adapter == "claude" && x.present)
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum StoreError {
     #[error("io: {0}")]

@@ -153,14 +153,10 @@ export function usageErrorText(e: UsageError | null | undefined, nextAt?: string
   }
 }
 
-/** The Claude instance with the most headroom (least of 5-hour/weekly used), like the Rust
- *  `launch_best_claude`. Instances without numbers count as half used. */
-export function bestClaude(list: Instance[], s: Settings, except?: string): Instance | undefined {
-  const score = (i: Instance) => {
-    const { w5, ww } = windowsOf(mainOrg(i), s)
-    const used = [w5, ww].filter(Boolean).map((w) => (w as Win).used)
-    return used.length ? Math.max(...used) : 50
-  }
+/** The Claude instance with the most headroom, by the launcher's score (the same one
+ *  `launch_best_claude` uses). Instances without numbers count as half used. */
+export function bestClaude(list: Instance[], _s: Settings, except?: string): Instance | undefined {
+  const score = (i: Instance) => i.headroom ?? 50
   return list
     .filter((i) => i.id !== except && installationOf(i)?.adapter === 'claude' && installationOf(i)?.present)
     .reduce<Instance | undefined>((best, i) => (!best || score(i) < score(best) ? i : best), undefined)

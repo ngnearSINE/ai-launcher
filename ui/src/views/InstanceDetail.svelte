@@ -6,6 +6,7 @@
   import { copyText, edit, instanceMenu, primary, quitInstance, setHiddenInFloat } from '../lib/actions'
   import { ago, bytes } from '../lib/format'
   import { t } from '../lib/i18n.svelte'
+  import { keysOf } from '../lib/keymap.svelte'
   import { installationOf, run, ui, visibleOrgs } from '../lib/state.svelte'
   import type { Instance } from '../lib/types'
   import { cliNote, cliOf, hasUsage, isLaunching, needsText, usageErrorText } from '../lib/usage'
@@ -68,7 +69,7 @@
         <button class="btn" onclick={() => run(api.restart(inst.id))}><Icon name="refresh" size={14} /> {t('다시 시작')}</button>
         <button class="btn danger" onclick={() => quitInstance(inst)}><Icon name="power" size={14} /> {t('종료')}</button>
       {/if}
-      <button class="btn" onclick={() => edit(inst)} title="F2"><Icon name="sliders" size={14} /> {t('편집')}</button>
+      <button class="btn" onclick={() => edit(inst)} title={keysOf('edit')}><Icon name="sliders" size={14} /> {t('편집')}</button>
       <button class="icon-btn" aria-label={t('더 보기')} onclick={(e) => instanceMenu(e, inst)}><Icon name="more" size={18} /></button>
   </div>
 
@@ -373,11 +374,6 @@
   .note {
     white-space: pre-wrap;
     word-break: keep-all;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
   }
   @keyframes sh {
     to {

@@ -29,7 +29,7 @@ use crate::core::Core;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let first = cli::parse(&args);
-    logger::init(&launcher_core::Env::detect().config.join("AI Launcher"));
+    logger::init(&launcher_core::Env::detect().config.join(crate::core::CONFIG_DIR_NAME));
     log::info!("start {} args={args:?}", env!("CARGO_PKG_VERSION"));
 
     tauri::Builder::default()

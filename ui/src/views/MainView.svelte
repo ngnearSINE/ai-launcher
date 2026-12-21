@@ -8,7 +8,7 @@
   import { deleteInstance, edit, listenUiActions, newInstance, primary, quitInstance, toggleFavorite, undoDelete } from '../lib/actions'
   import { cycleTheme, toggleRail } from '../lib/commands.svelte'
   import { t } from '../lib/i18n.svelte'
-  import { matches, typing } from '../lib/keymap.svelte'
+  import { keysOf, matches, typing } from '../lib/keymap.svelte'
   import { sidebarOrder } from '../lib/sidebar.svelte'
   import { dialogs, goPage, instanceById, run, ui } from '../lib/state.svelte'
   import AddAppDialog from '../components/AddAppDialog.svelte'
@@ -118,7 +118,7 @@
     <div class="brand" data-tauri-drag-region>
       <img src="/icon.png" alt="" /><span data-tauri-drag-region>{t('AI 런처')}</span>
       {#if home}
-        <button class="icon-btn sm" title={t('사이드바 접기·펴기') + ' (Ctrl+B)'} aria-label={t('사이드바 접기·펴기')} onclick={toggleRail} disabled={ui.narrow}>
+        <button class="icon-btn sm" title={t('사이드바 접기·펴기') + (keysOf('sidebar') ? ` (${keysOf('sidebar')})` : '')} aria-label={t('사이드바 접기·펴기')} onclick={toggleRail} disabled={ui.narrow}>
           <Icon name="sidebar" size={16} />
         </button>
       {/if}
@@ -217,7 +217,7 @@
     padding: 0 10px 0 8px;
     margin-right: 4px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: var(--r-pill);
     background: transparent;
     color: var(--text-2);
     font-size: var(--fs-12);
@@ -243,11 +243,6 @@
   }
   .upd .ring.spin {
     animation: spin 900ms linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
   }
   .right {
     display: flex;

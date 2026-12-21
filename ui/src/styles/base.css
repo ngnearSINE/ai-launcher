@@ -225,3 +225,10 @@ body.is-sorting * {
   white-space: nowrap;
   min-width: 0;
 }
+
+/* Spinner rotation for components (`animation: spin ...`). */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

@@ -76,7 +76,7 @@ pub fn pwa_install(p: &PwaShortcut, browsers: &[Installation], env: &Env) -> Ins
     }
     let preset = preset_for(&p.name);
     i.options.insert("logo".into(), preset.map(|x| x.logo).unwrap_or("web").into());
-    i.options.insert("color".into(), preset.map(|x| x.color).unwrap_or("#8E8E93").into());
+    i.options.insert("color".into(), preset.map(|x| x.color).unwrap_or(DEFAULT_BRAND_COLOR).into());
     if let Some(pr) = preset {
         i.options.insert("url".into(), pr.url.into());
     }
@@ -153,7 +153,7 @@ impl AppAdapter for WebAppAdapter {
 
     fn brand(&self, install: &Installation) -> Brand {
         Brand {
-            color: opt_str(install, "color").unwrap_or("#8E8E93").into(),
+            color: opt_str(install, "color").unwrap_or(DEFAULT_BRAND_COLOR).into(),
             letter: install.name.chars().next().unwrap_or('W').to_string(),
             logo: opt_str(install, "logo").unwrap_or("web").into(),
         }

@@ -8,6 +8,9 @@ use tauri::AppHandle;
 
 use crate::core::Core;
 
+/// Command that starts one instance.
+const LAUNCH: &str = "launch";
+
 #[derive(Debug, Clone, Default)]
 pub struct Cli {
     pub launch: Option<String>,
@@ -22,7 +25,7 @@ pub fn parse(args: &[String]) -> Cli {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "launch" | "--launch" => c.launch = it.next().cloned(),
+            LAUNCH | "--launch" => c.launch = it.next().cloned(),
             "quick" | "--quick" => c.quick = true,
             "show" | "--show" => c.show = true,
             "--hidden" | "--minimized" => c.hidden = true,
@@ -34,6 +37,12 @@ pub fn parse(args: &[String]) -> Cli {
         }
     }
     c
+}
+
+/// Arguments that start one instance (`launch <id>`), as written into shortcuts and relaunch commands.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn launch_args(id: &str) -> String {
+    format!("{LAUNCH} {id}")
 }
 
 /// `first` is true for the process's own arguments at start-up.

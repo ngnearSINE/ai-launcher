@@ -52,14 +52,17 @@ pub fn read(link_path: &Path) -> Option<LinkInfo> {
     }
 }
 
+/// Start-menu programs folder, relative to `%APPDATA%` (per user) or `%ProgramData%` (all users).
+pub const START_MENU_PROGRAMS: &str = r"Microsoft\Windows\Start Menu\Programs";
+
 /// `.lnk` files under the user's and the machine's Start menu.
 pub fn start_menu_links() -> Vec<std::path::PathBuf> {
     let mut roots = Vec::new();
     if let Some(a) = std::env::var_os("APPDATA") {
-        roots.push(std::path::PathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs"));
+        roots.push(std::path::PathBuf::from(a).join(START_MENU_PROGRAMS));
     }
     if let Some(p) = std::env::var_os("ProgramData") {
-        roots.push(std::path::PathBuf::from(p).join(r"Microsoft\Windows\Start Menu\Programs"));
+        roots.push(std::path::PathBuf::from(p).join(START_MENU_PROGRAMS));
     }
     let mut out = Vec::new();
     let mut stack: Vec<(std::path::PathBuf, u8)> = roots.into_iter().map(|r| (r, 0)).collect();

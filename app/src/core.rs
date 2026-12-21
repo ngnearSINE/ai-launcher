@@ -14,11 +14,14 @@ use chrono::Utc;
 use launcher_core::adapter::Ctx;
 use launcher_core::catalog;
 use launcher_core::store::StoreFile;
-use launcher_core::{Env, Instance, LaunchPlan, Registry, Settings, Store};
+use launcher_core::{AppAdapter, Env, Installation, Instance, LaunchPlan, Registry, Settings, Store};
 use parking_lot::{Mutex, RwLock};
 use tauri::{AppHandle, Emitter};
 
 use crate::usage::UsageEntry;
+
+/// Folder under the OS config directory that holds the catalog and the log.
+pub const CONFIG_DIR_NAME: &str = "AI Launcher";
 
 /// What runs for one instance right now.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -59,7 +62,7 @@ pub struct Core {
 impl Core {
     pub fn new(app: AppHandle) -> Result<Self, String> {
         let env = Env::detect();
-        let config_dir = env.config.join("AI Launcher");
+        let config_dir = env.config.join(CONFIG_DIR_NAME);
         let store = Store::load(&config_dir.join("store.json")).map_err(|e| e.to_string())?;
         let (tx, rx) = channel();
         let http = launcher_usage::reqwest::Client::builder()
@@ -185,7 +188,12 @@ impl Core {
         self.runtime.read().by_instance.get(id).cloned()
     }
 
-    fn plan(&self, id: &str) -> Result<LaunchPlan, String> {
+    /// Runs `f` with the instance's installed app and its adapter (the app must be present).
+    fn with_adapter<R>(
+        &self,
+        id: &str,
+        f: impl FnOnce(&dyn AppAdapter, &Installation, &Instance, &Ctx) -> R,
+    ) -> Result<R, String> {
         let store = self.store.lock();
         let data = &store.data;
         let inst = data.instances.iter().find(|i| i.id == id).ok_or("instance-missing")?;
@@ -195,25 +203,30 @@ impl Core {
         }
         let adapter = self.registry.get(&install.adapter).ok_or("adapter-missing")?;
         let ctx = Ctx { env: &self.env, installations: &data.installations };
-        adapter.launch_plan(install, inst, &ctx)
+        Ok(f(adapter.as_ref(), install, inst, &ctx))
     }
 
-    /// Starts the instance, or brings it forward when it already runs (setting `focusIfRunning`).
-    pub fn launch(self: &Arc<Self>, id: &str) -> Result<(), String> {
+    fn plan(&self, id: &str) -> Result<LaunchPlan, String> {
+        self.with_adapter(id, |a, install, inst, ctx| a.launch_plan(install, inst, ctx))?
+    }
+
+    /// Starts the instance's process; returns its pid and program.
+    fn start_process(&self, id: &str) -> Result<(u32, LaunchPlan), String> {
         let inst = self.instance(id).ok_or("instance-missing")?;
-        if self.settings().focus_if_running {
-            if let Some(run) = self.run_info(id) {
-                if launcher_platform::focus_pids(&run.pids) {
-                    log::info!("focus {id} (already running)");
-                    return Ok(());
-                }
-            }
-        }
         if let Some(dir) = inst.profile.dir() {
             std::fs::create_dir_all(dir).map_err(|e| format!("profile-dir: {e}"))?;
         }
         let plan = self.plan(id)?;
         let pid = spawn(&plan).map_err(|e| format!("spawn: {e}"))?;
+        Ok((pid, plan))
+    }
+
+    /// Starts the instance, or brings it forward when it already runs (setting `focusIfRunning`).
+    pub fn launch(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        if self.settings().focus_if_running && self.run_info(id).is_some() && self.focus(id) {
+            return Ok(());
+        }
+        let (pid, plan) = self.start_process(id)?;
         log::info!("launched {id} pid={pid} program={}", plan.program.display());
         let _ = self.mutate(false, |d| {
             if let Some(i) = d.instances.iter_mut().find(|i| i.id == id) {
@@ -229,8 +242,29 @@ impl Core {
         Ok(())
     }
 
+    /// Brings a running instance's window forward. When no window can be reached (pure Wayland,
+    /// a window only in the tray) and the app is single-instance, starting it again makes the
+    /// app show its own window. False when nothing could be done.
     pub fn focus(&self, id: &str) -> bool {
-        self.run_info(id).map(|r| launcher_platform::focus_pids(&r.pids)).unwrap_or(false)
+        let Some(run) = self.run_info(id) else { return false };
+        if launcher_platform::focus_pids(&run.pids) {
+            log::info!("focus {id} (already running)");
+            return true;
+        }
+        if !self.with_adapter(id, |a, install, _, _| a.relaunch_brings_forward(install)).unwrap_or(false) {
+            log::warn!("focus {id}: no window to bring forward");
+            return false;
+        }
+        match self.start_process(id) {
+            Ok((pid, _)) => {
+                log::info!("focus {id} by starting it again pid={pid}");
+                true
+            }
+            Err(e) => {
+                log::warn!("focus {id}: {e}");
+                false
+            }
+        }
     }
 
     /// Closes the instance's windows the way its × button would.
@@ -283,7 +317,7 @@ impl Core {
                 .data
                 .instances
                 .iter()
-                .filter(|i| store.data.installations.iter().any(|x| x.id == i.installation_id && x.adapter == "claude" && x.present))
+                .filter(|i| store.data.is_present_claude(i))
                 .map(|i| i.id.clone())
                 .collect()
         };

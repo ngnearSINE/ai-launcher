@@ -3,6 +3,7 @@
 import { emitTo, listen } from '@tauri-apps/api/event'
 import { api } from './api'
 import { t } from './i18n.svelte'
+import { keysOf } from './keymap.svelte'
 import { pageOf } from './pages'
 import { confirmBox, dialogs, dismissToast, goPage, installationOf, openMenu, run, settings, toast, ui, type MenuItem } from './state.svelte'
 import type { Instance } from './types'
@@ -13,10 +14,15 @@ export async function launch(inst: Instance) {
   if (r === undefined) delete ui.launching[inst.id]
 }
 
+/** Brings a running instance's window forward; says so when no window could be reached. */
+export async function bringForward(inst: Instance) {
+  if ((await run(api.focus(inst.id))) === false) toast(t('{name} 창을 앞으로 가져오지 못했어요', { name: inst.alias }), 'error')
+}
+
 /** The one primary action: bring it forward when running, start it otherwise. */
 export function primary(inst: Instance) {
   if (!installationOf(inst)?.present) return
-  if (inst.running) run(api.focus(inst.id))
+  if (inst.running) bringForward(inst)
   else launch(inst)
 }
 
@@ -139,8 +145,8 @@ export function instanceMenuItems(inst: Instance, compact = false): MenuItem[] {
   const install = installationOf(inst)
   const items: MenuItem[] = [
     inst.running
-      ? { label: t('앞으로 가져오기'), icon: 'focus', hint: 'Enter', action: () => run(api.focus(inst.id)) }
-      : { label: t('실행'), icon: 'play', hint: 'Enter', action: () => launch(inst), disabled: !install?.present },
+      ? { label: t('앞으로 가져오기'), icon: 'focus', hint: keysOf('launch'), action: () => bringForward(inst) }
+      : { label: t('실행'), icon: 'play', hint: keysOf('launch'), action: () => launch(inst), disabled: !install?.present },
     { label: t('창 닫기'), icon: 'x', disabled: !inst.running, action: () => run(api.closeWindows(inst.id)) },
     { label: t('다시 시작'), icon: 'refresh', disabled: !inst.running, action: () => run(api.restart(inst.id)) },
     { label: t('강제 종료'), icon: 'power', danger: true, disabled: !inst.running, action: () => quitInstance(inst) },
@@ -148,8 +154,8 @@ export function instanceMenuItems(inst: Instance, compact = false): MenuItem[] {
   ]
   if (!compact) {
     items.push(
-      { label: t('편집…'), icon: 'sliders', hint: 'F2', action: () => edit(inst) },
-      { label: inst.favorite ? t('고정 해제') : t('위에 고정'), icon: 'pin', hint: 'Ctrl+Shift+P', action: () => toggleFavorite(inst) },
+      { label: t('편집…'), icon: 'sliders', hint: keysOf('edit'), action: () => edit(inst) },
+      { label: inst.favorite ? t('고정 해제') : t('위에 고정'), icon: 'pin', hint: keysOf('pin'), action: () => toggleFavorite(inst) },
       {
         label: inst.advanced.hiddenInFloat ? t('플로팅에 다시 표시') : t('플로팅에서 숨기기'),
         icon: inst.advanced.hiddenInFloat ? 'eye' : 'eye-off',
@@ -161,7 +167,7 @@ export function instanceMenuItems(inst: Instance, compact = false): MenuItem[] {
   } else {
     items.push({ label: t('자세히 보기'), icon: 'app', action: () => reveal(inst) })
   }
-  if (install?.hasUsage) items.push({ label: t('사용량 새로고침'), icon: 'refresh', action: () => run(api.refreshUsage(inst.id)) })
+  if (inst.usageKind) items.push({ label: t('사용량 새로고침'), icon: 'refresh', action: () => run(api.refreshUsage(inst.id)) })
   items.push({ label: t('프로필 폴더 열기'), icon: 'folder', action: () => run(api.openProfile(inst.id)) })
   if (!compact) {
     if (inst.profileDir) items.push({ label: t('프로필 경로 복사'), icon: 'copy', action: () => copyText(inst.profileDir!, t('경로를 복사했어요')) })
@@ -173,7 +179,7 @@ export function instanceMenuItems(inst: Instance, compact = false): MenuItem[] {
         action: () => run(api.createShortcut(inst.id, 'startMenu'), t('추가했어요. 시작 메뉴에서 작업 표시줄에 고정할 수 있어요')),
       },
       { sep: true },
-      { label: t('삭제…'), icon: 'trash', danger: true, hint: 'Del', action: () => deleteInstance(inst) },
+      { label: t('삭제…'), icon: 'trash', danger: true, hint: keysOf('delete'), action: () => deleteInstance(inst) },
     )
   } else {
     items.push({ sep: true }, { label: t('편집…'), icon: 'sliders', action: () => edit(inst) })

@@ -3,7 +3,7 @@
 // command-center contributions (id, group, rank, keywords, visibility, run) so more sources —
 // or, later, plugins — can register the same way.
 import { api } from './api'
-import { deleteInstance, edit, launch, launchBestClaude, newInstance, openSettings, quitInstance, reveal, toggleFavorite } from './actions'
+import { bringForward, deleteInstance, edit, launch, launchBestClaude, newInstance, openSettings, quitInstance, reveal, toggleFavorite } from './actions'
 import { t } from './i18n.svelte'
 import { keysOf } from './keymap.svelte'
 import { PAGES } from './pages'
@@ -91,7 +91,7 @@ export function commands(where: 'main' | 'quick'): Cmd[] {
       inst,
       keywords: [appName(inst), inst.note].filter(Boolean),
       recent: inst.lastLaunchedAt ? Date.parse(inst.lastLaunchedAt) : 0,
-      run: () => (inst.running ? run(api.focus(inst.id)) : present ? launch(inst) : reveal(inst)),
+      run: () => (inst.running ? bringForward(inst) : present ? launch(inst) : reveal(inst)),
     })
     const ops: Omit<Cmd, 'group' | 'query' | 'inst'>[] = []
     if (inst.running) {

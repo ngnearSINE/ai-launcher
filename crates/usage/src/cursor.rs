@@ -20,6 +20,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use serde_json::Value;
 
 use crate::crypto::decrypt_os_crypt;
+use crate::json::pct;
 use crate::model::*;
 
 const BASE: &str = "https://cursor.com";
@@ -95,7 +96,7 @@ fn unwrap_safe_storage(dir: &Path, stored: &str) -> Result<String, UsageError> {
     String::from_utf8(plain).map_err(|_| UsageError::Decrypt("utf8".into()))
 }
 
-fn jwt_claims(token: &str) -> Option<Value> {
+pub(crate) fn jwt_claims(token: &str) -> Option<Value> {
     let payload = token.split('.').nth(1)?;
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
     serde_json::from_slice(&bytes).ok()
@@ -194,10 +195,6 @@ fn time(v: &Value) -> Option<DateTime<Utc>> {
 fn epoch(n: i64) -> Option<DateTime<Utc>> {
     let ms = if n > 100_000_000_000 { n } else { n * 1000 };
     Utc.timestamp_millis_opt(ms).single()
-}
-
-fn pct(v: &Value) -> Option<f64> {
-    v.as_f64().filter(|p| p.is_finite()).map(|p| p.clamp(0.0, 100.0))
 }
 
 fn ratio(used: Option<f64>, limit: Option<f64>) -> Option<f64> {

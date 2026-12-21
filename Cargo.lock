@@ -2276,6 +2276,7 @@ dependencies = [
  "sysinfo",
  "windows 0.62.2",
  "windows-core 0.62.2",
+ "x11rb",
 ]
 
 [[package]]
@@ -4879,6 +4880,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",

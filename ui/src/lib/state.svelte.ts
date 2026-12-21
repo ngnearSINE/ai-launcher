@@ -53,6 +53,11 @@ export const ui: UiState = $state({
   now: Date.now(),
 })
 
+/** Whether motion should be reduced: the app setting, or the OS preference. */
+export function reducedMotion(): boolean {
+  return !!ui.snap?.settings.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
 export function settings(): Settings {
   return ui.snap!.settings
 }
@@ -70,11 +75,9 @@ export function appName(inst: Instance): string {
   return installationOf(inst)?.name ?? ''
 }
 
-/** Worst of the 5-hour and weekly use of the organisations the instance shows. */
+/** Use of the instance's tightest window (higher = less headroom), as the launcher computed it. */
 export function headroom(inst: Instance): number | null {
-  const orgs = visibleOrgs(inst)
-  const vals = orgs.flatMap((o) => o.quotas.filter((q) => q.kind === 'fiveHour' || q.kind === 'weekly').map((q) => q.usedPercent))
-  return vals.length ? Math.max(...vals) : null
+  return inst.headroom ?? null
 }
 
 export function visibleOrgs(inst: Instance) {

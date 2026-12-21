@@ -14,6 +14,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use crate::crypto::decrypt_os_crypt;
+use crate::json::pct;
 use crate::model::*;
 
 const API: &str = "https://api.anthropic.com/api/oauth";
@@ -134,10 +135,6 @@ pub fn plan_label(org_type: &str, tier: Option<&str>) -> String {
 
 fn time(v: &Value) -> Option<DateTime<Utc>> {
     v.as_str().and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|d| d.with_timezone(&Utc))
-}
-
-fn pct(v: &Value) -> Option<f64> {
-    v.as_f64().filter(|p| p.is_finite()).map(|p| p.clamp(0.0, 100.0))
 }
 
 fn clean_label(s: &str) -> String {

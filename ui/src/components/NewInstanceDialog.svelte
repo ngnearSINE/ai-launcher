@@ -6,8 +6,6 @@
   import Icon from './Icon.svelte'
   import { ColorPick, Switch } from './controls'
 
-  const PALETTE = ['#0A84FF', '#FF9F0A', '#30D158', '#BF5AF2', '#FF375F', '#64D2FF', '#FFD60A', '#AC8E68', '#5E5CE6', '#FF6B3D']
-
   const installs = $derived((ui.snap?.installations ?? []).filter((i) => i.present && !i.hidden))
   const initial = typeof dialogs.newInstance === 'string' ? dialogs.newInstance : undefined
   let installationId = $state(initial ?? '')
@@ -19,7 +17,7 @@
   const defaultFree = $derived(!(ui.snap?.instances ?? []).some((i) => i.installationId === installationId && i.profile.kind === 'default'))
 
   let alias = $state('')
-  let color = $state(PALETTE.find((c) => !(ui.snap?.instances ?? []).some((i) => i.color.toLowerCase() === c.toLowerCase())) ?? PALETTE[0])
+  let color = $state(ui.snap?.nextColor ?? '#0A84FF')
   let groupId = $state<string>('')
   let useDefault = $state(false)
   let launchNow = $state(true)

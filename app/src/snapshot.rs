@@ -22,6 +22,10 @@ pub struct Snapshot {
     pub update: crate::updater::UpdateState,
     /// Installed browser web apps not yet in the launcher (offered in "Add app").
     pub available_web_apps: Vec<WebAppView>,
+    /// Instance colours offered in the colour picker.
+    pub palette: &'static [&'static str],
+    /// Colour suggested for the next new instance.
+    pub next_color: String,
 }
 
 #[derive(Serialize)]
@@ -68,6 +72,14 @@ pub struct InstanceView {
     pub usage: Option<UsageEntry>,
     /// Organisations shown by default (see `usage::shown_orgs`), in report order.
     pub shown_orgs: Vec<String>,
+    /// Use of its tightest window (5-hour, weekly or monthly) in the first organisation it shows;
+    /// higher = less headroom. The "most headroom" sort and pick read this. None without numbers.
+    pub headroom: Option<f64>,
+    /// Where this instance's usage comes from: its app's own sign-in, or the CLI the user
+    /// linked (`codexCli`, `grokCli`, `antigravity`). None when it has no usage.
+    pub usage_kind: Option<UsageKind>,
+    /// The CLI sign-in this instance may be linked to, for apps without usage of their own.
+    pub cli_choice: Option<UsageKind>,
     pub app_id: String,
     /// Separation was turned off but this app can only rejoin its group after a restart.
     pub taskbar_needs_restart: bool,
@@ -99,7 +111,7 @@ pub fn build(core: &Core) -> Snapshot {
         .map(|i| {
             let a = core.registry.get(&i.adapter);
             InstallView {
-                brand: a.map(|a| a.brand(i)).unwrap_or(Brand { color: "#8E8E93".into(), letter: "?".into(), logo: "generic".into() }),
+                brand: a.map(|a| a.brand(i)).unwrap_or_else(Brand::unknown),
                 isolation: a.map(|a| a.isolation(i)).unwrap_or(Isolation::None),
                 has_usage: a.and_then(|a| a.usage(i)).is_some(),
                 usage_kind: a.and_then(|a| a.usage(i)),
@@ -117,6 +129,7 @@ pub fn build(core: &Core) -> Snapshot {
             let eff = effective(&data.settings, inst);
             let run = runtime.by_instance.get(&inst.id);
             let dir = launcher_core::catalog::physical_profile_dir(data, &core.registry, &core.env, inst);
+            let shown = crate::usage::shown_orgs(&data.instances, &usage, &inst.id);
             InstanceView {
                 effective: EffectiveView {
                     taskbar_separate: eff.taskbar_separate,
@@ -129,7 +142,10 @@ pub fn build(core: &Core) -> Snapshot {
                 profile_exists: dir.as_ref().map(|d| d.exists()).unwrap_or(false),
                 profile_dir: dir.map(|d| d.display().to_string()),
                 usage: usage.get(&inst.id).cloned(),
-                shown_orgs: crate::usage::shown_orgs(&data.instances, &usage, &inst.id),
+                headroom: usage.get(&inst.id).and_then(|u| u.headroom_score(&shown)),
+                shown_orgs: shown,
+                usage_kind: launcher_core::catalog::usage_kind(data, &core.registry, inst),
+                cli_choice: launcher_core::catalog::cli_choice(data, &core.registry, inst),
                 app_id: format!("AiLauncher.{}", inst.id),
                 taskbar_needs_restart: restart.contains(&inst.id),
                 instance: inst.clone(),
@@ -159,5 +175,7 @@ pub fn build(core: &Core) -> Snapshot {
             .filter(|p| !data.installations.iter().any(|i| i.id == format!("pwa:{}", p.app_id)))
             .map(|p| WebAppView { app_id: p.app_id.clone(), name: p.name.clone(), profile: p.profile_directory.clone() })
             .collect(),
+        palette: launcher_core::PALETTE,
+        next_color: launcher_core::catalog::next_color(data),
     }
 }

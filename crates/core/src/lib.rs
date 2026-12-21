@@ -13,7 +13,7 @@ pub mod settings;
 pub mod store;
 pub mod text;
 
-pub use adapter::{AppAdapter, Brand, Isolation, LaunchPlan, ProcessMatcher, Registry, UsageKind};
+pub use adapter::{AppAdapter, Brand, DEFAULT_BRAND_COLOR, Isolation, LaunchPlan, ProcessMatcher, Registry, UsageKind};
 pub use env::Env;
 pub use model::*;
 pub use settings::*;

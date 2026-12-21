@@ -6,6 +6,8 @@
 // sliding). On release the ghost glides into the placeholder and the new order is committed.
 // Esc cancels. A click that ends a drag is swallowed so it does not also launch the item.
 
+import { reducedMotion } from './state.svelte'
+
 export interface SortableOptions {
   /** Ids in their current visible order. */
   ids: () => string[]
@@ -33,9 +35,7 @@ export function createSortable(opts: SortableOptions) {
   let lastY = 0
   let scrollTimer = 0
 
-  function reduced() {
-    return document.documentElement.dataset.motion === 'reduce' || matchMedia('(prefers-reduced-motion: reduce)').matches
-  }
+  const reduced = reducedMotion
 
   function down(e: PointerEvent, itemId: string) {
     if (!opts.enabled() || e.button !== 0) return

@@ -1,11 +1,13 @@
 <script lang="ts">
   import { t } from '../lib/i18n.svelte'
-  const PALETTE = ['#0A84FF', '#FF9F0A', '#30D158', '#BF5AF2', '#FF375F', '#64D2FF', '#FFD60A', '#AC8E68', '#5E5CE6', '#FF6B3D']
+  import { ui } from '../lib/state.svelte'
+  // The colours come from the launcher (one list for the picker and for new instances).
+  const palette = $derived(ui.snap?.palette ?? [])
   let { value, onchange }: { value: string; onchange: (v: string) => void } = $props()
 </script>
 
 <div class="swatches">
-  {#each PALETTE as c (c)}
+  {#each palette as c (c)}
     <button class="sw" class:on={c.toLowerCase() === value.toLowerCase()} style:--c={c} aria-label={c} onclick={() => onchange(c)}></button>
   {/each}
   <label class="sw custom" title={t('직접 고르기')} style:--c={value}>

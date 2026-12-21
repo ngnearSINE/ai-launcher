@@ -177,6 +177,8 @@ export const en: Record<string, string> = {
   '유리 효과 강도': 'Glass strength',
   '이 앱은 데이터 폴더를 나눌 방법을 모릅니다. 모든 인스턴스가 같은 로그인을 씁니다. 앱 설정에서 --user-data-dir 지원을 켤 수 있어요.':
     'The launcher does not know how to separate this app’s data, so all instances share one sign-in. You can enable --user-data-dir under Apps.',
+  '이 앱은 로그인 정보를 데이터 폴더 밖에 둡니다. 인스턴스를 더 만들어도 같은 계정으로 열려요.':
+    'This app keeps its sign-in outside its data folder, so every instance opens the same account.',
   '이 앱의 인스턴스 {n}개도 목록에서 빠집니다. 프로필 폴더는 그대로 남아요.': 'Its {n} instances are removed too. Profile folders stay on disk.',
   '이 앱의 인스턴스가 남아 있어요': 'This app still has instances',
   '이 인스턴스 창을 별도 버튼으로 나눠 따로 고정할 수 있게 해요': 'Gives this instance its own button so it can be pinned separately',

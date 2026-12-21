@@ -58,7 +58,9 @@
       <button class="app add" onclick={() => (dialogs.addApp = true)}><span class="tile plus"><Icon name="plus" size={16} /></span><span>{t('앱 추가')}</span></button>
     </div>
     {#if install?.isolation === 'none'}
-      <p class="note warn"><Icon name="alert" size={13} /> {t('이 앱은 데이터 폴더를 나눌 방법을 모릅니다. 모든 인스턴스가 같은 로그인을 씁니다. 앱 설정에서 --user-data-dir 지원을 켤 수 있어요.')}</p>
+      <p class="note warn"><Icon name="alert" size={13} /> {install.adapter === 'custom'
+          ? t('이 앱은 데이터 폴더를 나눌 방법을 모릅니다. 모든 인스턴스가 같은 로그인을 씁니다. 앱 설정에서 --user-data-dir 지원을 켤 수 있어요.')
+          : t('이 앱은 로그인 정보를 데이터 폴더 밖에 둡니다. 인스턴스를 더 만들어도 같은 계정으로 열려요.')}</p>
     {/if}
   </div>
 

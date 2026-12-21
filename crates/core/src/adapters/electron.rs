@@ -18,6 +18,9 @@ struct Known {
     color: &'static str,
     win: &'static [&'static str],
     linux: &'static [&'static str],
+    /// The app keeps its sign-in outside the data folder, so a copy started in another folder
+    /// opens the same account. Such an app gets no folders of its own.
+    shared_sign_in: bool,
 }
 
 const KNOWN: &[Known] = &[
@@ -29,6 +32,7 @@ const KNOWN: &[Known] = &[
         color: "#3B82F6",
         win: &["Programs/orca/Orca.exe"],
         linux: &["/opt/Orca/orca", "/usr/bin/orca", "/usr/lib/orca/orca"],
+        shared_sign_in: false,
     },
     Known {
         id: "grok-bot",
@@ -38,6 +42,7 @@ const KNOWN: &[Known] = &[
         color: "#A1A1AA",
         win: &["Programs/Grok Bot/Grok Bot.exe"],
         linux: &["/opt/Grok Bot/grok-bot", "/usr/bin/grok-bot"],
+        shared_sign_in: false,
     },
     Known {
         id: "poe",
@@ -48,6 +53,7 @@ const KNOWN: &[Known] = &[
         // Squirrel install: the stub forwards its arguments to the newest app-<version>\Poe.exe.
         win: &["Poe/Poe.exe"],
         linux: &[],
+        shared_sign_in: false,
     },
     Known {
         id: "cursor",
@@ -58,6 +64,7 @@ const KNOWN: &[Known] = &[
         win: &["Programs/cursor/Cursor.exe"],
         // The Linux build is usually an AppImage, which passes its arguments on.
         linux: &["/usr/bin/cursor", "/opt/Cursor/cursor", "/opt/cursor.appimage", "/opt/cursor/cursor.appimage"],
+        shared_sign_in: false,
     },
     Known {
         id: "grok-desktop",
@@ -67,8 +74,24 @@ const KNOWN: &[Known] = &[
         color: "#A1A1AA",
         win: &[],
         linux: &["/opt/Grok Desktop/grok-desktop", "/usr/bin/grok-desktop"],
+        shared_sign_in: false,
+    },
+    Known {
+        id: "gemini",
+        name: "Gemini",
+        data_dir: "Gemini",
+        logo: "gemini",
+        color: "#4E82EE",
+        // The stub starts the newest app-<version>\Gemini.exe and passes its arguments on.
+        win: &["Google/Gemini/Gemini.exe"],
+        linux: &[],
+        // Signs in from %LOCALAPPDATA%\Google\Gemini\Config whatever the data folder is.
+        shared_sign_in: true,
     },
 ];
+
+/// Option set on an installation whose sign-in does not follow the data folder.
+const SHARED_SIGN_IN: &str = "sharedSignIn";
 
 fn electron_install(id: String, name: &str, exe: PathBuf, data_dir: &str, logo: &str, color: &str) -> Installation {
     let mut i = detected(&id, "electron", name, exe);
@@ -112,7 +135,11 @@ impl AppAdapter for ElectronAdapter {
                 _ => k.linux.iter().map(PathBuf::from).find(|p| p.is_file() && is_electron_program(p)),
             };
             if let Some(exe) = found {
-                out.push(electron_install(format!("electron:{}", k.id), k.name, exe, k.data_dir, k.logo, k.color));
+                let mut i = electron_install(format!("electron:{}", k.id), k.name, exe, k.data_dir, k.logo, k.color);
+                if k.shared_sign_in {
+                    i.options.insert(SHARED_SIGN_IN.into(), true.into());
+                }
+                out.push(i);
             }
         }
         out
@@ -133,6 +160,13 @@ impl AppAdapter for ElectronAdapter {
         );
         i.source = InstallSource::Manual;
         Some(i)
+    }
+
+    fn isolation(&self, install: &Installation) -> Isolation {
+        match install.options.get(SHARED_SIGN_IN).and_then(|v| v.as_bool()) {
+            Some(true) => Isolation::None,
+            _ => Isolation::UserDataDir,
+        }
     }
 
     fn new_profile_dir(&self, install: &Installation, slug: &str, env: &Env) -> PathBuf {

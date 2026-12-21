@@ -223,18 +223,62 @@ pub fn resolve_icon(icon: &str) -> Option<PathBuf> {
     data_dirs().into_iter().map(|d| d.join("pixmaps").join(&file)).find(|c| c.is_file())
 }
 
-/// Uses `wmctrl` when installed (X11 / XWayland); on pure Wayland focusing another app's window
-/// is not permitted and this returns false.
+/// Asks the window manager to activate the first top-level window of `pids` (restoring it when
+/// minimized), with no outside tool. Works on X11 and for X11 apps under XWayland; on pure
+/// Wayland there is no such request and this returns false.
 pub fn focus_any(pids: &[u32]) -> bool {
-    let Ok(out) = host_command("wmctrl").arg("-lp").output() else { return false };
-    let list = String::from_utf8_lossy(&out.stdout);
-    for line in list.lines() {
-        let cols: Vec<&str> = line.split_whitespace().collect();
-        if cols.len() > 2 && cols[2].parse::<u32>().map(|p| pids.contains(&p)).unwrap_or(false) {
-            return host_command("wmctrl").args(["-ia", cols[0]]).status().map(|s| s.success()).unwrap_or(false);
+    match x11::activate(pids) {
+        Ok(found) => found,
+        Err(e) => {
+            log::debug!("focus: {e}");
+            false
         }
     }
-    false
+}
+
+/// EWMH requests, sent the way a pager or taskbar sends them.
+mod x11 {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt, EventMask, Window};
+    use x11rb::CURRENT_TIME;
+
+    type Res<T> = Result<T, Box<dyn std::error::Error>>;
+
+    /// Source indication 2 = pager: the request comes from the user, so the window manager's
+    /// focus-stealing prevention lets it through.
+    const FROM_PAGER: u32 = 2;
+
+    pub fn activate(pids: &[u32]) -> Res<bool> {
+        let (conn, screen) = x11rb::connect(None)?;
+        let root = conn.setup().roots[screen].root;
+        let atom = |name: &str| -> Res<u32> { Ok(conn.intern_atom(false, name.as_bytes())?.reply()?.atom) };
+        let cardinal = |w: Window, prop: u32| -> Option<u32> {
+            conn.get_property(false, w, prop, AtomEnum::CARDINAL, 0, 1).ok()?.reply().ok()?.value32()?.next()
+        };
+        let send = |window: Window, kind: u32, data: [u32; 5]| -> Res<()> {
+            let ev = ClientMessageEvent::new(32, window, kind, data);
+            conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev)?;
+            Ok(())
+        };
+
+        let (client_list, wm_pid) = (atom("_NET_CLIENT_LIST")?, atom("_NET_WM_PID")?);
+        let windows: Vec<Window> = conn
+            .get_property(false, root, client_list, AtomEnum::WINDOW, 0, u32::MAX)?
+            .reply()?
+            .value32()
+            .map(Iterator::collect)
+            .unwrap_or_default();
+        let Some(win) = windows.into_iter().find(|&w| cardinal(w, wm_pid).is_some_and(|p| pids.contains(&p))) else {
+            return Ok(false);
+        };
+        // A window on another workspace: switch there first (0xFFFFFFFF = on every workspace).
+        if let Some(desk) = cardinal(win, atom("_NET_WM_DESKTOP")?).filter(|&d| d != u32::MAX) {
+            send(root, atom("_NET_CURRENT_DESKTOP")?, [desk, CURRENT_TIME, 0, 0, 0])?;
+        }
+        send(win, atom("_NET_ACTIVE_WINDOW")?, [FROM_PAGER, CURRENT_TIME, 0, 0, 0])?;
+        conn.flush()?;
+        Ok(true)
+    }
 }
 
 pub fn terminate(pids: &[u32]) -> bool {

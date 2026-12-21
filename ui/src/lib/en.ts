@@ -408,6 +408,7 @@ export const en: Record<string, string> = {
   '완전 검정': 'Pure black',
   '지금 여유 있는 Claude: {name}': 'Claude with the most room: {name}',
   '{name} 다시 시작': 'Restart {name}',
+  '{name} 창을 앞으로 가져오지 못했어요': "Couldn't bring {name} to the front",
   '{name} 강제 종료': 'Force quit {name}',
   '{name} 프로필 폴더 열기': 'Open {name} profile folder',
   '{name} 편집': 'Edit {name}',

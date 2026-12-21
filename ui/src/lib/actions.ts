@@ -14,10 +14,15 @@ export async function launch(inst: Instance) {
   if (r === undefined) delete ui.launching[inst.id]
 }
 
+/** Brings a running instance's window forward; says so when no window could be reached. */
+export async function bringForward(inst: Instance) {
+  if ((await run(api.focus(inst.id))) === false) toast(t('{name} 창을 앞으로 가져오지 못했어요', { name: inst.alias }), 'error')
+}
+
 /** The one primary action: bring it forward when running, start it otherwise. */
 export function primary(inst: Instance) {
   if (!installationOf(inst)?.present) return
-  if (inst.running) run(api.focus(inst.id))
+  if (inst.running) bringForward(inst)
   else launch(inst)
 }
 
@@ -140,7 +145,7 @@ export function instanceMenuItems(inst: Instance, compact = false): MenuItem[] {
   const install = installationOf(inst)
   const items: MenuItem[] = [
     inst.running
-      ? { label: t('앞으로 가져오기'), icon: 'focus', hint: keysOf('launch'), action: () => run(api.focus(inst.id)) }
+      ? { label: t('앞으로 가져오기'), icon: 'focus', hint: keysOf('launch'), action: () => bringForward(inst) }
       : { label: t('실행'), icon: 'play', hint: keysOf('launch'), action: () => launch(inst), disabled: !install?.present },
     { label: t('창 닫기'), icon: 'x', disabled: !inst.running, action: () => run(api.closeWindows(inst.id)) },
     { label: t('다시 시작'), icon: 'refresh', disabled: !inst.running, action: () => run(api.restart(inst.id)) },

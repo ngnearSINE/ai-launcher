@@ -152,6 +152,11 @@ impl AppAdapter for ClaudeAdapter {
         Ok(LaunchPlan { program: install.exe.clone(), args, env: instance.launch.env.clone(), cwd: None })
     }
 
+    /// Claude keeps one process per data folder; a second start hands over and shows the window.
+    fn relaunch_brings_forward(&self, _install: &Installation) -> bool {
+        true
+    }
+
     fn matcher(&self, _install: &Installation, instance: &Instance, ctx: &Ctx) -> ProcessMatcher {
         let names: &[&str] = match ctx.env.os {
             Os::Windows => &["claude.exe"],

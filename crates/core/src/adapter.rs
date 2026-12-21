@@ -230,6 +230,13 @@ pub trait AppAdapter: Send + Sync {
 
     fn launch_plan(&self, install: &Installation, instance: &Instance, ctx: &Ctx) -> Result<LaunchPlan, String>;
 
+    /// Whether starting the app again while it runs only shows its existing window (a
+    /// single-instance app). The launcher then does that when it cannot reach the window itself.
+    /// False when a second start would open another window or copy.
+    fn relaunch_brings_forward(&self, _install: &Installation) -> bool {
+        false
+    }
+
     fn matcher(&self, install: &Installation, instance: &Instance, ctx: &Ctx) -> ProcessMatcher;
 
     fn usage(&self, _install: &Installation) -> Option<UsageKind> {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+Fixes the Gemini desktop app not reopening from the launcher after its window was closed.
+
+- Fixed (Windows): the Gemini desktop app keeps running after its window is closed, and pressing it in the launcher did not bring the hidden window back. The window now shows again
+
 ## 0.5.0
 
 ChatGPT, Grok and Gemini usage can be read through a CLI sign-in, and the Gemini desktop app is found automatically. The whole launcher was reviewed to fix errors and respond faster.

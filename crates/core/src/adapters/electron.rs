@@ -21,6 +21,9 @@ struct Known {
     /// The app keeps its sign-in outside the data folder, so a copy started in another folder
     /// opens the same account. Such an app gets no folders of its own.
     shared_sign_in: bool,
+    /// Seen to show its existing window when started again while it runs (closing the window only
+    /// hides it). Left false until tried: another app may open a second window or copy.
+    relaunch_shows_window: bool,
 }
 
 const KNOWN: &[Known] = &[
@@ -33,6 +36,7 @@ const KNOWN: &[Known] = &[
         win: &["Programs/orca/Orca.exe"],
         linux: &["/opt/Orca/orca", "/usr/bin/orca", "/usr/lib/orca/orca"],
         shared_sign_in: false,
+        relaunch_shows_window: false,
     },
     Known {
         id: "grok-bot",
@@ -43,6 +47,7 @@ const KNOWN: &[Known] = &[
         win: &["Programs/Grok Bot/Grok Bot.exe"],
         linux: &["/opt/Grok Bot/grok-bot", "/usr/bin/grok-bot"],
         shared_sign_in: false,
+        relaunch_shows_window: false,
     },
     Known {
         id: "poe",
@@ -54,6 +59,7 @@ const KNOWN: &[Known] = &[
         win: &["Poe/Poe.exe"],
         linux: &[],
         shared_sign_in: false,
+        relaunch_shows_window: false,
     },
     Known {
         id: "cursor",
@@ -65,6 +71,7 @@ const KNOWN: &[Known] = &[
         // The Linux build is usually an AppImage, which passes its arguments on.
         linux: &["/usr/bin/cursor", "/opt/Cursor/cursor", "/opt/cursor.appimage", "/opt/cursor/cursor.appimage"],
         shared_sign_in: false,
+        relaunch_shows_window: false,
     },
     Known {
         id: "grok-desktop",
@@ -75,6 +82,7 @@ const KNOWN: &[Known] = &[
         win: &[],
         linux: &["/opt/Grok Desktop/grok-desktop", "/usr/bin/grok-desktop"],
         shared_sign_in: false,
+        relaunch_shows_window: false,
     },
     Known {
         id: "gemini",
@@ -87,8 +95,15 @@ const KNOWN: &[Known] = &[
         linux: &[],
         // Signs in from %LOCALAPPDATA%\Google\Gemini\Config whatever the data folder is.
         shared_sign_in: true,
+        relaunch_shows_window: true,
     },
 ];
+
+/// The table entry of a detected app; none for one added by path.
+fn known(install: &Installation) -> Option<&'static Known> {
+    let id = install.id.strip_prefix("electron:")?;
+    KNOWN.iter().find(|k| k.id == id)
+}
 
 /// Option set on an installation whose sign-in does not follow the data folder.
 const SHARED_SIGN_IN: &str = "sharedSignIn";
@@ -184,6 +199,10 @@ impl AppAdapter for ElectronAdapter {
         Ok(LaunchPlan { program: install.exe.clone(), args, env: instance.launch.env.clone(), cwd: install.exe.parent().map(Path::to_path_buf) })
     }
 
+    fn relaunch_brings_forward(&self, install: &Installation) -> bool {
+        known(install).is_some_and(|k| k.relaunch_shows_window)
+    }
+
     fn matcher(&self, install: &Installation, instance: &Instance, ctx: &Ctx) -> ProcessMatcher {
         // An AppImage (`cursor.appimage`) runs as the program inside it (`cursor`).
         let name = install.exe.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -221,5 +240,14 @@ mod tests {
         assert_eq!(usage("electron:grok-bot"), Some(UsageKind::GrokBot));
         assert_eq!(usage("electron:poe"), None);
         assert_eq!(usage("electron:0f3c9a"), None);
+    }
+
+    #[test]
+    fn started_again_only_when_that_shows_the_window() {
+        let again = |id: &str| ElectronAdapter.relaunch_brings_forward(&electron_install(id.into(), "x", PathBuf::from("x.exe"), "x", "generic", "#000"));
+        assert!(again("electron:gemini"));
+        assert!(!again("electron:cursor"));
+        // Added by path: nothing is known about it.
+        assert!(!again("electron:0f3c9a"));
     }
 }

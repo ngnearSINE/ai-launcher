@@ -94,6 +94,14 @@ body.is-sorting * {
   user-select: none;
 }
 
+/* Every button darkens the moment it is pressed, whatever its own background is (an inset wash,
+   so one rule covers filled, quiet and icon buttons alike). `data-pressed` is the same for Enter,
+   which browsers do not count as :active (App.svelte sets it). */
+button:not(:disabled):active,
+button[data-pressed] {
+  box-shadow: inset 0 0 0 100px var(--press) !important;
+}
+
 /* shared controls */
 .btn {
   display: inline-flex;
@@ -114,7 +122,10 @@ body.is-sorting * {
   background: color-mix(in srgb, var(--surface-solid) 85%, var(--text) 4%);
 }
 .btn:active {
-  transform: scale(0.98);
+  transform: scale(0.97);
+}
+.btn[aria-busy='true'] {
+  cursor: progress;
 }
 .btn:disabled {
   opacity: 0.45;
@@ -145,6 +156,7 @@ body.is-sorting * {
   border-radius: var(--r-sm);
 }
 .icon-btn {
+  padding: 0;
   display: inline-grid;
   place-items: center;
   width: var(--ctl-h);
@@ -153,11 +165,19 @@ body.is-sorting * {
   border: 0;
   background: transparent;
   color: var(--text-2);
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease), transform var(--dur) var(--ease);
 }
 .icon-btn:hover {
   background: var(--surface-hover);
   color: var(--text);
+}
+.icon-btn:active {
+  color: var(--text);
+  transform: scale(0.94);
+}
+.icon-btn:disabled {
+  opacity: 0.4;
+  pointer-events: none;
 }
 .icon-btn.sm {
   width: var(--ctl-h-sm);
@@ -230,5 +250,18 @@ body.is-sorting * {
 @keyframes spin {
   to {
     transform: rotate(360deg);
+  }
+}
+/* How things that open over the window arrive: scrims fade, panels rise a few pixels
+   (`--pop-from` where they come from another side). */
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(var(--pop-from, 6px)) scale(0.985);
   }
 }

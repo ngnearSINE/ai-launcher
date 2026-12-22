@@ -3,6 +3,7 @@
   import { api } from '../lib/api'
   import { t } from '../lib/i18n.svelte'
   import { dialogs, run, ui } from '../lib/state.svelte'
+  import AsyncButton from './AsyncButton.svelte'
   import Modal from './Modal.svelte'
   import Segmented from './Segmented.svelte'
 
@@ -20,11 +21,21 @@
   function close() {
     dialogs.addApp = false
   }
-  async function addPreset(id: string) {
-    if (await run(api.addWebapp({ preset: id, browser }), t('추가했어요'))) close()
+  /** Adds one app at a time; opened from "new instance", that dialog picks the added app. */
+  let adding = $state('')
+  async function add(what: string, call: () => Promise<string>) {
+    if (adding) return
+    adding = what
+    const id = await run(call(), t('추가했어요'))
+    adding = ''
+    if (!id) return
+    if (dialogs.newInstance) dialogs.newInstance = id
+    close()
   }
-  async function addWeb() {
-    if (await run(api.addWebapp({ name: webName, url: webUrl, browser }), t('추가했어요'))) close()
+  const addWeb = () => add('web', () => api.addWebapp({ name: webName, url: webUrl, browser }))
+  const addProgram = () => add('program', () => api.addInstallation(path, progName || undefined))
+  const onEnter = (ready: unknown, f: () => unknown) => (e: KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.isComposing && ready) f()
   }
   async function browse() {
     const picked = await open({
@@ -33,9 +44,6 @@
       filters: ui.snap?.os === 'windows' ? [{ name: 'Programs', extensions: ['exe'] }] : [],
     })
     if (typeof picked === 'string') path = picked
-  }
-  async function addProgram() {
-    if (await run(api.addInstallation(path, progName || undefined), t('추가했어요'))) close()
   }
 </script>
 
@@ -50,7 +58,7 @@
       <p class="muted small">{t('브라우저에 설치해 둔 웹앱을 지금 쓰는 로그인 그대로 추가해요. 다른 계정은 추가한 뒤 「새 인스턴스」로 만들 수 있어요.')}</p>
       <div class="presets">
         {#each ui.snap.availableWebApps as w (w.appId)}
-          <button class="preset" onclick={async () => { if (await run(api.addInstalledWebApp(w.appId), t('추가했어요'))) close() }}>
+          <button class="preset" aria-busy={adding === w.appId} disabled={!!adding} onclick={() => add(w.appId, () => api.addInstalledWebApp(w.appId))}>
             <span class="dot" style:background="var(--accent)"></span>
             <span class="nm truncate">{w.name}</span>
             <span class="url faint truncate">{w.profile}</span>
@@ -65,7 +73,7 @@
       <p class="muted small">{t('웹앱마다 독립된 브라우저 데이터 폴더를 써서 계정이 섞이지 않고, 작업 표시줄에도 따로 보입니다.')}</p>
       <div class="presets">
         {#each ui.snap?.presets ?? [] as p (p.id)}
-          <button class="preset" onclick={() => addPreset(p.id)}>
+          <button class="preset" aria-busy={adding === p.id} disabled={!!adding} onclick={() => add(p.id, () => api.addWebapp({ preset: p.id, browser }))}>
             <span class="dot" style:background={p.color}></span>
             <span class="nm">{p.name}</span>
             <span class="url faint truncate">{p.url.replace('https://', '')}</span>
@@ -73,9 +81,9 @@
         {/each}
       </div>
       <div class="custom">
-        <input class="input" placeholder={t('이름')} bind:value={webName} />
-        <input class="input" placeholder="https://" bind:value={webUrl} />
-        <button class="btn" disabled={!webName || !webUrl} onclick={addWeb}>{t('추가')}</button>
+        <input class="input" placeholder={t('이름')} aria-label={t('이름')} bind:value={webName} onkeydown={onEnter(webName && webUrl, addWeb)} />
+        <input class="input" placeholder="https://" aria-label={t('주소')} bind:value={webUrl} onkeydown={onEnter(webName && webUrl, addWeb)} />
+        <AsyncButton class="btn" disabled={!webName || !webUrl} busy={adding === 'web'} run={addWeb}>{t('추가')}</AsyncButton>
       </div>
       {#if browsers.length > 1}
         <label class="br">
@@ -89,15 +97,15 @@
   {:else}
     <p class="muted small">{t('Electron 앱(Claude·Orca·Cursor 등)과 Chromium 브라우저는 자동으로 계정 분리가 됩니다. 그 밖의 프로그램은 실행만 관리해요.')}</p>
     <div class="custom">
-      <input class="input mono" placeholder={ui.snap?.os === 'windows' ? 'C:\\…\\App.exe' : '/usr/bin/app'} bind:value={path} />
+      <input class="input mono" placeholder={ui.snap?.os === 'windows' ? 'C:\\…\\App.exe' : '/usr/bin/app'} aria-label={t('프로그램 경로')} bind:value={path} onkeydown={onEnter(path, addProgram)} />
       <button class="btn" onclick={browse}>{t('찾아보기')}</button>
     </div>
-    <input class="input" placeholder={t('표시 이름 (선택)')} bind:value={progName} />
+    <input class="input" placeholder={t('표시 이름 (선택)')} aria-label={t('표시 이름 (선택)')} bind:value={progName} onkeydown={onEnter(path, addProgram)} />
   {/if}
 
   {#snippet footer()}
     <button class="btn" onclick={close}>{t('닫기')}</button>
-    {#if tab === 'program'}<button class="btn primary" disabled={!path} onclick={addProgram}>{t('추가')}</button>{/if}
+    {#if tab === 'program'}<AsyncButton class="btn primary" disabled={!path} busy={adding === 'program'} run={addProgram}>{t('추가')}</AsyncButton>{/if}
   {/snippet}
 </Modal>
 
@@ -134,6 +142,13 @@
     background: var(--surface-2);
     text-align: left;
     min-width: 0;
+  }
+  .preset:disabled {
+    opacity: 0.5;
+  }
+  .preset[aria-busy='true'] {
+    opacity: 1;
+    border-color: var(--accent);
   }
   .preset:hover {
     background: var(--surface-hover);

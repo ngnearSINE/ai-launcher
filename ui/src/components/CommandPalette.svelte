@@ -8,6 +8,7 @@
   import { commands, rank, type Hit } from '../lib/commands.svelte'
   import { t } from '../lib/i18n.svelte'
   import { caps } from '../lib/keymap.svelte'
+  import { layer } from '../lib/layer'
   import { settings } from '../lib/state.svelte'
   import { shortLeft } from '../lib/usage'
   import Icon from './Icon.svelte'
@@ -50,7 +51,14 @@
     active = (active + d + flat.length) % flat.length
     tick().then(() => listEl?.querySelector(`[data-i="${active}"]`)?.scrollIntoView({ block: 'nearest' }))
   }
+  /** Esc: the search first, then the palette. */
+  function back() {
+    if (query) query = ''
+    else onclose()
+  }
   function key(e: KeyboardEvent) {
+    // While a Hangul syllable is being composed the same key comes again once it is done.
+    if (e.isComposing) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       move(1)
@@ -63,8 +71,7 @@
     } else if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
-      if (query) query = ''
-      else onclose()
+      back()
     } else if (/^Digit[1-9]$/.test(e.code) && (e.ctrlKey || (mode === 'panel' && !query && !e.altKey))) {
       const h = instHits[Number(e.code.slice(5)) - 1]
       if (h) {
@@ -103,7 +110,10 @@
       onkeydown={key}
       spellcheck="false"
       aria-label={t('명령 팔레트')}
+      role="combobox"
+      aria-expanded="true"
       aria-controls="palette-list"
+      aria-activedescendant={flat.length ? `palette-${active}` : undefined}
     />
     {#if mode === 'overlay'}<span class="kbd">Esc</span>{/if}
   </div>
@@ -117,7 +127,9 @@
           class="item"
           class:on={i === active}
           class:danger={h.cmd.danger}
+          id="palette-{i}"
           data-i={i}
+          tabindex="-1"
           role="option"
           aria-selected={i === active}
           onmousemove={() => (active = i)}
@@ -162,7 +174,7 @@
 
 {#if mode === 'overlay'}
   <div class="scrim" role="presentation" onmousedown={(e) => e.target === e.currentTarget && onclose()}>
-    <div class="palette" role="dialog" aria-modal="true" aria-label={t('명령 팔레트')}>{@render body()}</div>
+    <div class="palette" role="dialog" aria-modal="true" aria-label={t('명령 팔레트')} tabindex="-1" use:layer={back}>{@render body()}</div>
   </div>
 {:else}
   <div class="palette panel" role="dialog" aria-label={t('빠른 실행')}>{@render body()}</div>
@@ -191,6 +203,8 @@
     border: 1px solid var(--line);
     box-shadow: var(--shadow-pop);
     overflow: hidden;
+    outline: none;
+    --pop-from: -4px;
     animation: pop 140ms var(--ease);
   }
   .palette.panel {
@@ -314,6 +328,7 @@
     border-top: 1px solid var(--line);
     font-size: var(--fs-12);
     flex: none;
+    white-space: nowrap;
   }
   .foot .kbd {
     margin-right: 2px;
@@ -325,16 +340,5 @@
     color: var(--accent);
     font-size: var(--fs-12);
     padding: 0;
-  }
-  @keyframes fade {
-    from {
-      opacity: 0;
-    }
-  }
-  @keyframes pop {
-    from {
-      opacity: 0;
-      transform: translateY(-4px) scale(0.99);
-    }
   }
 </style>

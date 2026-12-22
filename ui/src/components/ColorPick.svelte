@@ -11,7 +11,7 @@
     <button class="sw" class:on={c.toLowerCase() === value.toLowerCase()} style:--c={c} aria-label={c} onclick={() => onchange(c)}></button>
   {/each}
   <label class="sw custom" title={t('직접 고르기')} style:--c={value}>
-    <input type="color" {value} oninput={(e) => onchange((e.target as HTMLInputElement).value.toUpperCase())} />
+    <input type="color" {value} aria-label={t('직접 고르기')} onchange={(e) => onchange((e.target as HTMLInputElement).value.toUpperCase())} />
   </label>
 </div>
 

@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
+  import { setRowLabel } from './rowLabel'
   // One setting: label + description on the left, control on the right.
   let { label, desc = '', children, stack = false }: { label: string; desc?: string; children: Snippet; stack?: boolean } = $props()
+  setRowLabel(() => label)
 </script>
 
 <div class="row" class:stack>

@@ -1,16 +1,16 @@
 <script lang="ts">
   import { open, save } from '@tauri-apps/plugin-dialog'
   import { openUrl } from '@tauri-apps/plugin-opener'
-  import { ago } from '../lib/format'
+  import { ago, pct as percent } from '../lib/format'
   import { api } from '../lib/api'
   import { t } from '../lib/i18n.svelte'
-  import { confirmBox, dialogs, run, settings, ui, visibleInstances } from '../lib/state.svelte'
+  import { confirmBox, dialogs, run, settings, toast, ui, visibleInstances } from '../lib/state.svelte'
   import type { Settings as S } from '../lib/types'
   import Icon from './Icon.svelte'
-  import { ColorPick, HotkeyInput, Row, Segmented, Switch } from './controls'
+  import { AsyncButton, ColorPick, HotkeyInput, Row, Segmented, Slider, Switch } from './controls'
   import StatusBadge from './StatusBadge.svelte'
   import ThemePicker from './ThemePicker.svelte'
-  import { setHiddenInFloat } from '../lib/actions'
+  import { refreshUsage, setHiddenInFloat } from '../lib/actions'
   import { BINDINGS, caps, keysOf, SECTIONS } from '../lib/keymap.svelte'
 
   const s = $derived(settings())
@@ -32,11 +32,16 @@
       case 'downloading':
         return t('v{v} 받는 중 {p}%', { v: up.version, p: up.percent })
       case 'ready':
-        return t('v{v}을 받았어요. 다시 시작하면 설치돼요', { v: up.version })
+        return t('v{v} 업데이트를 받았어요. 다시 시작하면 설치돼요', { v: up.version })
       case 'installing':
         return t('설치하는 중…')
       case 'error':
-        return up.message === 'network' ? t('인터넷에 연결할 수 없어요') : t('업데이트를 확인하지 못했어요')
+        return {
+          network: t('인터넷에 연결할 수 없어요'),
+          check: t('업데이트를 확인하지 못했어요'),
+          download: t('업데이트를 내려받지 못했어요. 잠시 뒤 다시 확인해 주세요'),
+          install: t('업데이트를 설치하지 못했어요. 다시 확인하거나 릴리스 페이지에서 직접 받아 주세요'),
+        }[up.message]
       default:
         return t('아직 확인하지 않았어요')
     }
@@ -44,6 +49,21 @@
   function set<K extends keyof S>(key: K, value: S[K]) {
     run(api.updateSettings({ [key]: value } as Partial<S>))
   }
+
+  /** The two colour thresholds keep their order: moving one past the other takes it along. */
+  function setLevels(warn: number, crit: number, moved: 'warn' | 'crit') {
+    run(
+      api.updateSettings(
+        moved === 'warn' ? { usageWarnPercent: warn, usageCritPercent: Math.max(warn, crit) } : { usageWarnPercent: Math.min(warn, crit), usageCritPercent: crit },
+      ),
+    )
+  }
+  function setKeys(id: string, keys: string) {
+    const other = keys ? BINDINGS.find((b) => b.id !== id && keysOf(b.id).split(' / ').includes(keys)) : undefined
+    set('keymap', { ...s.keymap, [id]: keys })
+    if (other) toast(t('「{name}」에도 같은 키가 지정돼 있어요', { name: other.label() }), 'warn', { duration: 5000 })
+  }
+  const loadingUsage = $derived((ui.snap?.instances ?? []).some((i) => i.usage?.status === 'loading'))
 
   // Every instance the strip could show (hidden ones too, so they can be put back).
   const floatCandidates = $derived(visibleInstances())
@@ -62,11 +82,11 @@
   }
   async function exportCat() {
     const p = await save({ defaultPath: 'ai-launcher-backup.json', filters: [{ name: 'JSON', extensions: ['json'] }] })
-    if (p) run(api.exportCatalog(p), t('내보냈어요'))
+    if (p) await run(api.exportCatalog(p), t('내보냈어요'))
   }
   async function importCat() {
     const p = await open({ multiple: false, filters: [{ name: 'JSON', extensions: ['json'] }] })
-    if (typeof p === 'string') run(api.importCatalog(p), t('가져왔어요'))
+    if (typeof p === 'string') await run(api.importCatalog(p), t('가져왔어요'))
   }
   async function reset() {
     const r = await confirmBox({ title: t('설정 초기화'), message: t('모든 설정을 기본값으로 되돌립니다. 인스턴스는 그대로예요.'), confirm: t('초기화'), danger: true })
@@ -81,8 +101,11 @@
       <Row label={t('언어')}>
         <Segmented value={s.language} onchange={(v) => set('language', v)} options={[{ value: 'system', label: t('시스템') }, { value: 'ko', label: '한국어' }, { value: 'en', label: 'English' }]} />
       </Row>
-      <Row label={t('컴퓨터를 켤 때 런처 시작')} desc={t('트레이에서 조용히 시작해요')}>
+      <Row label={t('컴퓨터를 켤 때 런처 시작')} desc={t('로그인하면 플로팅 바와 트레이 아이콘이 떠요')}>
         <Switch checked={s.startWithOs} onchange={(v) => set('startWithOs', v)} />
+      </Row>
+      <Row label={t('이 창은 열지 않고 시작')} desc={t('끄면 컴퓨터를 켤 때 이 창도 함께 열려요')}>
+        <Switch checked={s.startHidden} disabled={!s.startWithOs} onchange={(v) => set('startHidden', v)} />
       </Row>
       <Row label={t('이미 실행 중이면 앞으로 가져오기')} desc={t('끄면 실행을 누를 때마다 앱에 다시 실행 요청을 보내요')}>
         <Switch checked={s.focusIfRunning} onchange={(v) => set('focusIfRunning', v)} />
@@ -102,7 +125,7 @@
       </Row>
     {:else if ui.page === 'appearance'}
       <h1>{t('모양')}</h1>
-      <Row label={t('테마')} desc={t('Ctrl+Alt+T로 차례로 바꿀 수 있어요')} stack>
+      <Row label={t('테마')} desc={keysOf('theme') ? t('{keys}로 차례로 바꿀 수 있어요', { keys: keysOf('theme') }) : undefined} stack>
         <ThemePicker value={s.theme} accent={s.accent} onchange={(v) => set('theme', v)} />
       </Row>
       <Row label={t('강조색')} desc={s.theme === 'claude' ? t('Claude 테마는 자기 강조색(주황)을 써요') : undefined} stack>
@@ -111,6 +134,7 @@
       <Row label={t('창 배경 효과')} desc={t('Windows가 창 뒤를 비춰 보이게 하는 소재예요. Mica Alt는 배경화면 색이 은은하게, 아크릴은 뒤의 창까지 흐리게 비쳐요.')}>
         <select
           class="select w"
+          aria-label={t('창 배경 효과')}
           value={s.glass ? s.backgroundEffect : 'none'}
           onchange={(e) => {
             const v = (e.target as HTMLSelectElement).value as S['backgroundEffect']
@@ -123,8 +147,8 @@
           <option value="none">{t('없음 (불투명)')}</option>
         </select>
       </Row>
-      <Row label={t('투명도')} desc={`${s.glassStrength}% · ${t('높을수록 배경 효과가 더 비쳐요')}`}>
-        <input type="range" min="0" max="100" value={s.glassStrength} disabled={!s.glass} onchange={(e) => set('glassStrength', +(e.target as HTMLInputElement).value)} />
+      <Row label={t('투명도')} desc={t('높을수록 배경 효과가 더 비쳐요')}>
+        <Slider value={s.glassStrength} min={0} max={100} disabled={!s.glass} format={percent} onchange={(v) => set('glassStrength', v)} />
       </Row>
       <Row label={t('목록 밀도')} desc={t('사이드바 행 높이')}>
         <Segmented value={s.density} onchange={(v) => set('density', v)} options={[{ value: 'comfortable', label: t('여유') }, { value: 'compact', label: t('촘촘') }]} />
@@ -150,18 +174,20 @@
       <Row label={t('방향')} desc={s.floatDocked ? t('작업 표시줄에서는 늘 가로예요. 떼면 이 방향으로 놓여요') : t('플로팅 바 손잡이를 우클릭해도 바꿀 수 있어요')}>
         <Segmented value={s.floatOrientation} onchange={(v) => set('floatOrientation', v)} options={[{ value: 'vertical', label: t('세로') }, { value: 'horizontal', label: t('가로') }]} />
       </Row>
-      <Row label={t('크기')} desc={`${Math.round((s.floatSize / 44) * 100)}% · ${t('모서리를 끌어도 바뀌어요')}`}>
-        <input type="range" min="28" max="220" value={s.floatSize} onchange={(e) => set('floatSize', +(e.target as HTMLInputElement).value)} />
+      <Row label={t('크기')} desc={t('모서리를 끌어도 바뀌어요')}>
+        <Slider value={s.floatSize} min={28} max={220} format={(v) => percent((v / 44) * 100)} onchange={(v) => set('floatSize', v)} />
       </Row>
-      <Row label={t('보이는 칸')} desc={s.floatSlots ? t('{n}칸 · 위·아래 끝을 끌어도 바뀌어요', { n: s.floatSlots }) : t('모두 · 위·아래 끝을 끌어도 바뀌어요')}>
+      <Row label={t('보이는 칸')} desc={s.floatSlots ? t('{n}칸 · 양 끝을 끌어도 바뀌어요', { n: s.floatSlots }) : t('모두 · 양 끝을 끌어도 바뀌어요')}>
         <button class="btn sm" disabled={!s.floatSlots} onclick={() => set('floatSlots', 0)}>{t('모두 보이기')}</button>
       </Row>
       <Row label={t('항상 위에')}>
         <Switch checked={s.floatAlwaysOnTop} onchange={(v) => set('floatAlwaysOnTop', v)} />
       </Row>
-      <Row label={t('위치 초기화')}>
-        <button class="btn sm" onclick={() => set('floatPosition', null)}>{t('초기화')}</button>
-      </Row>
+      {#if !s.floatDocked}
+        <Row label={t('위치 초기화')} desc={t('바가 화면 밖에 있거나 안 보일 때 처음 자리로 가져와요')}>
+          <button class="btn sm" disabled={!s.floatPosition} onclick={() => set('floatPosition', null)}>{t('초기화')}</button>
+        </Row>
+      {/if}
 
       <h2>{t('모양')}</h2>
       <Row label={t('사용량 고리')} desc={t('「둘 다」는 바깥 고리가 주간, 안쪽 고리가 5시간이에요. 흰 눈금은 고르게 썼을 때의 위치예요.')} stack>
@@ -183,8 +209,8 @@
       <Row label={t('실행 중이 아닌 아이콘 흐리게')}>
         <Switch checked={s.floatDimIdle} onchange={(v) => set('floatDimIdle', v)} />
       </Row>
-      <Row label={t('불투명도')} desc={`${s.floatOpacity}%`}>
-        <input type="range" min="30" max="100" value={s.floatOpacity} onchange={(e) => set('floatOpacity', +(e.target as HTMLInputElement).value)} />
+      <Row label={t('불투명도')}>
+        <Slider value={s.floatOpacity} min={30} max={100} format={percent} onchange={(v) => set('floatOpacity', v)} />
       </Row>
       <Row label={t('상세 창 열기 단추')} desc={t('끄면 바가 그만큼 짧아져요. 손잡이 우클릭으로도 열 수 있어요')}>
         <Switch checked={s.floatShowOpen} onchange={(v) => set('floatShowOpen', v)} />
@@ -216,11 +242,8 @@
       <Row label={t('다른 창에도 붙이기')} desc={t('열려 있는 창의 가장자리에도 붙어요')}>
         <Switch checked={s.floatSnapWindows} disabled={!s.floatSnapEdges} onchange={(v) => set('floatSnapWindows', v)} />
       </Row>
-      <Row label={t('붙는 거리')} desc={`${s.floatSnapDistance}px`}>
-        <input type="range" min="4" max="32" value={s.floatSnapDistance} disabled={!s.floatSnapEdges} onchange={(e) => set('floatSnapDistance', +(e.target as HTMLInputElement).value)} />
-      </Row>
-      <Row label={t('위치 초기화')}>
-        <button class="btn sm" onclick={() => set('floatPosition', null)}>{t('초기화')}</button>
+      <Row label={t('붙는 거리')}>
+        <Slider value={s.floatSnapDistance} min={4} max={32} disabled={!s.floatSnapEdges} format={(v) => `${v}px`} onchange={(v) => set('floatSnapDistance', v)} />
       </Row>
     {:else if ui.page === 'shortcuts'}
       <h1>{t('단축키')}</h1>
@@ -246,7 +269,7 @@
             {#if b.fixed}
               <span class="keys">{#each b.keys.split(' / ') as alt, ai (ai)}{#if ai > 0}<span class="faint">/</span>{/if}{#each caps(alt) as c, k (k)}<span class="kbd">{c}</span>{/each}{/each}</span>
             {:else}
-              <HotkeyInput app value={keysOf(b.id)} onchange={(v) => set('keymap', { ...s.keymap, [b.id]: v })} />
+              <HotkeyInput app value={keysOf(b.id)} onchange={(v) => setKeys(b.id, v)} />
               <button class="icon-btn sm" title={t('지우기')} aria-label={t('지우기')} disabled={!keysOf(b.id)} onclick={() => set('keymap', { ...s.keymap, [b.id]: '' })}><Icon name="x" size={14} /></button>
               <button class="icon-btn sm" title={t('기본값으로')} aria-label={t('기본값으로')} disabled={custom === undefined} onclick={() => {
                 const next = { ...s.keymap }
@@ -273,8 +296,8 @@
       <Row label={t('고정한 버튼은 런처를 거쳐 실행')} desc={t('고정 버튼을 누르면 런처가 그 인스턴스 폴더로 정확히 띄워요. 끄면 앱 기본 실행(기본 프로필)이 열려요.')}>
         <Switch checked={s.taskbarRelaunchThroughLauncher} onchange={(v) => set('taskbarRelaunchThroughLauncher', v)} />
       </Row>
-      <Row label={t('실행 상태 확인 주기')} desc={t('{n}초마다. 짧을수록 반응이 빠르고 CPU를 조금 더 써요', { n: s.taskbarRescanSeconds })}>
-        <input type="range" min="1" max="10" value={s.taskbarRescanSeconds} onchange={(e) => set('taskbarRescanSeconds', +(e.target as HTMLInputElement).value)} />
+      <Row label={t('실행 상태 확인 주기')} desc={t('짧을수록 반응이 빠르고 CPU를 조금 더 써요')}>
+        <Slider value={s.taskbarRescanSeconds} min={1} max={10} format={(n) => t('{n}초', { n })} onchange={(v) => set('taskbarRescanSeconds', v)} />
       </Row>
       <div class="tip">
         <Icon name="info" size={14} />
@@ -286,8 +309,8 @@
       <Row label={t('사용량 조회')}>
         <Switch checked={s.usageEnabled} onchange={(v) => set('usageEnabled', v)} />
       </Row>
-      <Row label={t('새로고침 주기')} desc={t('{n}분 (서비스 요청 제한 때문에 2분보다 짧게는 묻지 않아요)', { n: s.usageRefreshMinutes })}>
-        <input type="range" min="2" max="60" value={s.usageRefreshMinutes} onchange={(e) => set('usageRefreshMinutes', +(e.target as HTMLInputElement).value)} />
+      <Row label={t('새로고침 주기')} desc={t('서비스 요청 제한 때문에 2분보다 짧게는 묻지 않아요')}>
+        <Slider value={s.usageRefreshMinutes} min={2} max={60} format={(m) => t('{m}분', { m })} onchange={(v) => set('usageRefreshMinutes', v)} />
       </Row>
       <Row label={t('숫자와 막대')} desc={t('남은 양을 보여 줄지 쓴 양을 보여 줄지 골라요')}>
         <Segmented value={s.usageValue} onchange={(v) => set('usageValue', v)} options={[{ value: 'left', label: t('남은 양') }, { value: 'used', label: t('쓴 양') }]} />
@@ -301,11 +324,11 @@
       <Row label={t('초기화까지 남은 시간 표시')}>
         <Switch checked={s.usageShowReset} onchange={(v) => set('usageShowReset', v)} />
       </Row>
-      <Row label={t('주의 색 기준')} desc={`${s.usageWarnPercent}%`}>
-        <input type="range" min="30" max="95" value={s.usageWarnPercent} onchange={(e) => set('usageWarnPercent', +(e.target as HTMLInputElement).value)} />
+      <Row label={t('주의 색 기준')} desc={t('쓴 양이 이만큼을 넘으면 노란색')}>
+        <Slider value={s.usageWarnPercent} min={30} max={95} format={percent} onchange={(v) => setLevels(v, s.usageCritPercent, 'warn')} />
       </Row>
-      <Row label={t('위험 색 기준')} desc={`${s.usageCritPercent}%`}>
-        <input type="range" min="50" max="100" value={s.usageCritPercent} onchange={(e) => set('usageCritPercent', +(e.target as HTMLInputElement).value)} />
+      <Row label={t('위험 색 기준')} desc={t('쓴 양이 이만큼을 넘으면 빨간색')}>
+        <Slider value={s.usageCritPercent} min={50} max={100} format={percent} onchange={(v) => setLevels(s.usageWarnPercent, v, 'crit')} />
       </Row>
       <h2>{t('알림')}</h2>
       <Row label={t('한도에 가까워지면 알리기')} desc={t('위험 색 기준을 넘으면 한 번 알리고, 여유 있는 다른 Claude 계정을 함께 알려 줘요')}>
@@ -315,13 +338,13 @@
         <Switch checked={s.notifyReset} onchange={(v) => set('notifyReset', v)} />
       </Row>
       <Row label={t('지금 모두 새로고침')}>
-        <button class="btn sm" onclick={() => run(api.refreshUsage())}><Icon name="refresh" size={13} /> {t('새로고침')}</button>
+        <AsyncButton icon="refresh" busy={loadingUsage} disabled={!s.usageEnabled} run={() => refreshUsage()}>{t('새로고침')}</AsyncButton>
       </Row>
     {:else if ui.page === 'apps'}
       <h1>{t('앱 관리')}</h1>
       <p class="lead">{t('기본 경로에 설치된 앱은 자동으로 찾아요. 다른 위치의 프로그램은 경로로 추가하세요.')}</p>
       <div class="bar">
-        <button class="btn sm" onclick={() => run(api.rescan(), t('다시 찾았어요'))}><Icon name="refresh" size={13} /> {t('다시 찾기')}</button>
+        <AsyncButton icon="refresh" run={() => run(api.rescan(), t('다시 찾았어요'))}>{t('다시 찾기')}</AsyncButton>
         <button class="btn sm primary" onclick={() => (dialogs.addApp = true)}><Icon name="plus" size={13} /> {t('앱 추가')}</button>
       </div>
       <div class="apps">
@@ -344,8 +367,8 @@
                   --user-data-dir
                 </label>
               {/if}
-              <button class="icon-btn sm" title={i.hidden ? t('보이기') : t('숨기기')} onclick={() => run(api.updateInstallation(i.id, { hidden: !i.hidden }))}><Icon name={i.hidden ? 'eye-off' : 'eye'} size={15} /></button>
-              <button class="icon-btn sm" title={t('빼기')} onclick={() => removeApp(i.id, i.name)}><Icon name="trash" size={15} /></button>
+              <button class="icon-btn sm" title={i.hidden ? t('보이기') : t('숨기기')} aria-label={i.hidden ? t('보이기') : t('숨기기')} onclick={() => run(api.updateInstallation(i.id, { hidden: !i.hidden }))}><Icon name={i.hidden ? 'eye-off' : 'eye'} size={15} /></button>
+              <button class="icon-btn sm" title={t('빼기')} aria-label={t('빼기')} onclick={() => removeApp(i.id, i.name)}><Icon name="trash" size={15} /></button>
             </div>
           </div>
         {/each}
@@ -371,8 +394,8 @@
         </div>
       </Row>
       <Row label={t('백업')} desc={t('인스턴스 목록과 설정(로그인 정보 제외)')}>
-        <button class="btn sm" onclick={exportCat}>{t('내보내기')}</button>
-        <button class="btn sm" onclick={importCat}>{t('가져오기')}</button>
+        <AsyncButton run={exportCat}>{t('내보내기')}</AsyncButton>
+        <AsyncButton run={importCat}>{t('가져오기')}</AsyncButton>
       </Row>
       <Row label={t('설정 폴더')} desc={ui.snap?.configDir ?? ''}>
         <button class="btn sm" onclick={() => run(api.openConfigDir())}><Icon name="folder" size={13} /> {t('열기')}</button>
@@ -401,11 +424,9 @@
         {/if}
         <div class="upd-actions">
           {#if up.status === 'ready'}
-            <button class="btn sm primary" onclick={() => run(api.installUpdate())}>{t('다시 시작해 업데이트')}</button>
+            <AsyncButton class="btn sm primary" run={() => run(api.installUpdate())}>{t('다시 시작해 업데이트')}</AsyncButton>
           {:else if up.status !== 'unsupported'}
-            <button class="btn sm" disabled={up.status === 'checking' || up.status === 'downloading' || up.status === 'installing'} onclick={() => run(api.checkUpdate())}>
-              <Icon name="refresh" size={13} /> {t('업데이트 확인')}
-            </button>
+            <AsyncButton icon="refresh" busy={up.status === 'checking' || up.status === 'downloading' || up.status === 'installing'} run={() => run(api.checkUpdate())}>{t('업데이트 확인')}</AsyncButton>
           {/if}
         </div>
       </div>
@@ -496,10 +517,6 @@
   }
   .w {
     width: 220px;
-  }
-  input[type='range'] {
-    width: 180px;
-    accent-color: var(--accent);
   }
   .tip {
     display: flex;

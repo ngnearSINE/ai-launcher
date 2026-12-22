@@ -4,6 +4,7 @@
   // percentage; on hover the trailing info gives way to the primary action and ⋯ (overlaid, so
   // nothing shifts). Holding Ctrl numbers the first nine rows for Ctrl+1…9.
   import { flip } from 'svelte/animate'
+  import { layer } from '../lib/layer'
   import { api } from '../lib/api'
   import { instanceMenu, newInstance, primary } from '../lib/actions'
   import { t } from '../lib/i18n.svelte'
@@ -13,7 +14,9 @@
   import { dialogs, installationOf, reducedMotion, run, settings, ui } from '../lib/state.svelte'
   import type { Instance, Settings as S } from '../lib/types'
   import { cliNote, cliOf, isLaunching, levelOf, longLabel, mainOrg, needsText, shortLeft, statusOf, windowsOf } from '../lib/usage'
+  import AsyncButton from './AsyncButton.svelte'
   import Icon from './Icon.svelte'
+  import Segmented from './Segmented.svelte'
   import StatusBadge from './StatusBadge.svelte'
 
   let { rail = false }: { rail?: boolean } = $props()
@@ -34,8 +37,19 @@
   })
   const flipMs = () => (reducedMotion() ? 0 : 180)
 
+  // One row takes Tab; the arrows move on from it (MainView).
+  const tabStop = $derived(order.some((i) => i.id === ui.selected) ? ui.selected : order[0]?.id)
+
   function select(inst: Instance) {
     ui.selected = inst.id
+  }
+  function rowKey(e: KeyboardEvent, inst: Instance) {
+    if (e.target !== e.currentTarget || e.ctrlKey || e.altKey || (e.key !== 'Enter' && e.key !== ' ')) return
+    // Handled here: the window's Enter shortcut would run the selected row as well.
+    e.preventDefault()
+    e.stopPropagation()
+    select(inst)
+    if (e.key === 'Enter') primary(inst)
   }
   function set<K extends keyof S>(key: K, value: S[K]) {
     run(api.updateSettings({ [key]: value } as Partial<S>))
@@ -81,14 +95,14 @@
             class:sort-placeholder={sorter.st.dragging === inst.id}
             data-sort-id={inst.id}
             role="option"
-            tabindex="0"
+            tabindex={inst.id === tabStop ? 0 : -1}
             aria-selected={ui.selected === inst.id}
             title={rail ? rowTitle(inst) : (needsText(inst) ?? undefined)}
             animate:flip={{ duration: flipMs() }}
             onpointerdown={(e) => sorter.down(e, inst.id)}
             onclick={() => select(inst)}
             ondblclick={() => primary(inst)}
-            onkeydown={(e) => e.key === 'Enter' && primary(inst)}
+            onkeydown={(e) => rowKey(e, inst)}
             oncontextmenu={(e) => instanceMenu(e, inst)}
           >
             <StatusBadge {inst} size={rail ? 26 : 22} />
@@ -139,7 +153,7 @@
           <p class="d">{t('앱을 추가하면 계정별 인스턴스를 만들 수 있어요')}</p>
           <div class="btns">
             <button class="btn sm primary" onclick={() => (dialogs.addApp = true)}>{t('앱 추가')}</button>
-            <button class="btn sm" onclick={() => run(api.rescan(), t('다시 찾았어요'))}>{t('다시 찾기')}</button>
+            <AsyncButton run={() => run(api.rescan(), t('다시 찾았어요'))}>{t('다시 찾기')}</AsyncButton>
           </div>
         </div>
       {/if}
@@ -162,21 +176,22 @@
       </button>
     {/if}
     <div class="tools">
-      <button class="icon-btn sm display-btn" class:active={displayOpen} title={t('표시')} aria-label={t('표시')} onclick={() => (displayOpen = !displayOpen)}><Icon name="display" size={16} /></button>
-      <button class="icon-btn sm" title={t('단축키') + ' (Shift+?)'} aria-label={t('단축키')} onclick={() => (ui.help = true)}><Icon name="help" size={16} /></button>
+      <button class="icon-btn sm display-btn" class:active={displayOpen} title={t('표시')} aria-label={t('표시')} aria-expanded={displayOpen} onclick={() => (displayOpen = !displayOpen)}><Icon name="display" size={16} /></button>
+      <button class="icon-btn sm" title={t('단축키') + (keysOf('help') ? ` (${caps(keysOf('help')).join('+')})` : '')} aria-label={t('단축키')} onclick={() => (ui.help = true)}><Icon name="help" size={16} /></button>
     </div>
   </footer>
 
   {#if displayOpen}
-    <div class="display" role="dialog" aria-label={t('표시')}>
+    <div class="display" role="dialog" aria-label={t('표시')} tabindex="-1" use:layer={() => (displayOpen = false)}>
       <div class="d-lab">{t('묶기')}</div>
-      <div class="seg">
-        {#each [['none', t('없음')], ['status', t('상태')], ['app', t('앱')], ['group', t('그룹')]] as [v, l] (v)}
-          <button class:on={s.sidebarGroup === v} onclick={() => set('sidebarGroup', v as S['sidebarGroup'])}>{l}</button>
-        {/each}
-      </div>
+      <Segmented
+        fill
+        value={s.sidebarGroup}
+        onchange={(v) => set('sidebarGroup', v)}
+        options={[{ value: 'none', label: t('없음') }, { value: 'status', label: t('상태') }, { value: 'app', label: t('앱') }, { value: 'group', label: t('그룹') }]}
+      />
       <div class="d-lab">{t('정렬')}</div>
-      <select class="select" value={s.sort} onchange={(e) => set('sort', (e.target as HTMLSelectElement).value as S['sort'])}>
+      <select class="select" aria-label={t('정렬')} value={s.sort} onchange={(e) => set('sort', (e.target as HTMLSelectElement).value as S['sort'])}>
         <option value="manual">{t('직접 (끌어서 순서 바꾸기)')}</option>
         <option value="name">{t('이름순')}</option>
         <option value="recent">{t('최근 실행순')}</option>
@@ -302,14 +317,17 @@
     justify-content: center;
     padding: 6px 0;
   }
+  /* --row-bg: the same tint as the row but opaque, for the fade under the hover actions. */
   .row:hover {
+    --row-bg: color-mix(in srgb, var(--fg) 5%, var(--bg-solid));
     background: var(--hover);
+  }
+  .row.on {
+    --row-bg: color-mix(in srgb, var(--fg) 8%, var(--bg-solid));
+    background: var(--selected);
   }
   .row:active {
     background: var(--press);
-  }
-  .row.on {
-    background: var(--selected);
   }
   .row:focus-visible {
     box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent);
@@ -375,11 +393,13 @@
     transition: opacity var(--dur) var(--ease);
   }
   .row:hover .hover,
-  .row:focus-within .hover {
+  .row:focus-visible .hover,
+  .row:has(:focus-visible) .hover {
     opacity: 1;
     pointer-events: auto;
   }
   .mini {
+    padding: 0;
     display: grid;
     place-items: center;
     width: 26px;
@@ -450,7 +470,7 @@
     --knock: var(--bg-solid);
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 9px;
   }
   .meter {
     width: 22px;
@@ -508,6 +528,7 @@
     background: var(--surface-solid);
     border: 1px solid var(--line);
     box-shadow: var(--shadow-pop);
+    outline: none;
     animation: pop 120ms var(--ease);
   }
   .rail .display {
@@ -518,27 +539,6 @@
     margin-top: 4px;
     font-size: var(--fs-12);
     color: var(--text-3);
-  }
-  .seg {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 2px;
-    padding: 2px;
-    border-radius: var(--r-sm);
-    background: var(--well);
-  }
-  .seg button {
-    height: 26px;
-    border: 0;
-    border-radius: var(--r-xs);
-    background: none;
-    color: var(--text-2);
-    font-size: var(--fs-12);
-  }
-  .seg button.on {
-    background: var(--surface-solid);
-    color: var(--text);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
   }
   .display .select {
     height: 30px;
@@ -554,11 +554,5 @@
     align-items: center;
     gap: 8px;
     font-size: var(--fs-13);
-  }
-  @keyframes pop {
-    from {
-      opacity: 0;
-      transform: translateY(4px);
-    }
   }
 </style>

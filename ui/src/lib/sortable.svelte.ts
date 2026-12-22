@@ -1,4 +1,4 @@
-// Pointer-driven reordering shared by the card grid and the floating launcher.
+// Pointer-driven reordering shared by the sidebar and the floating launcher.
 //
 // Press and move ~5 px to start: a lifted copy of the item (the ghost) follows the pointer, the
 // item's own slot stays in place as a dashed placeholder, and the other items slide to their new
@@ -34,6 +34,8 @@ export function createSortable(opts: SortableOptions) {
   let lastX = 0
   let lastY = 0
   let scrollTimer = 0
+  // Which drag this is: the leftovers of the last one must not undo a new one begun meanwhile.
+  let turn = 0
 
   const reduced = reducedMotion
 
@@ -50,12 +52,13 @@ export function createSortable(opts: SortableOptions) {
     addEventListener('pointermove', move)
     addEventListener('pointerup', up)
     addEventListener('pointercancel', cancel)
-    addEventListener('keydown', key)
+    addEventListener('keydown', key, true)
   }
 
   function begin() {
     if (!source) return
     started = true
+    turn++
     const r = source.getBoundingClientRect()
     origin = { left: r.left, top: r.top }
     ghost = source.cloneNode(true) as HTMLElement
@@ -73,7 +76,8 @@ export function createSortable(opts: SortableOptions) {
     })
     document.body.appendChild(ghost)
     requestAnimationFrame(() => ghost?.classList.add('lifted'))
-    st.order = [...opts.ids()]
+    // Right after another drag the saved order may not have arrived yet; go on from what is shown.
+    st.order = [...(st.order ?? opts.ids())]
     st.dragging = id
     document.body.classList.add('is-sorting')
   }
@@ -103,18 +107,21 @@ export function createSortable(opts: SortableOptions) {
     st.order = next
   }
 
-  function autoscroll(y: number) {
+  /** Scrolls the list along its own direction while the pointer is near one of its ends. */
+  function autoscroll(x: number, y: number) {
     const el = opts.scroller?.()
     if (!el) return
     const r = el.getBoundingClientRect()
-    const edge = 48
-    const dy = y < r.top + edge ? -(r.top + edge - y) : y > r.bottom - edge ? y - (r.bottom - edge) : 0
-    if (dy && !scrollTimer) {
+    const across = el.scrollWidth > el.clientWidth
+    const [at, from, to] = across ? [x, r.left, r.right] : [y, r.top, r.bottom]
+    const edge = Math.min(48, (to - from) / 4)
+    const dir = at < from + edge ? -1 : at > to - edge ? 1 : 0
+    if (dir && !scrollTimer) {
       scrollTimer = window.setInterval(() => {
-        el.scrollBy(0, Math.sign(dy) * 12)
+        el.scrollBy(across ? dir * 12 : 0, across ? 0 : dir * 12)
         retarget(lastX, lastY)
       }, 16)
-    } else if (!dy && scrollTimer) {
+    } else if (!dir && scrollTimer) {
       clearInterval(scrollTimer)
       scrollTimer = 0
     }
@@ -129,7 +136,7 @@ export function createSortable(opts: SortableOptions) {
     }
     place(e.clientX, e.clientY)
     retarget(e.clientX, e.clientY)
-    autoscroll(e.clientY)
+    autoscroll(e.clientX, e.clientY)
   }
 
   function swallowClick(ev: MouseEvent) {
@@ -141,7 +148,7 @@ export function createSortable(opts: SortableOptions) {
     removeEventListener('pointermove', move)
     removeEventListener('pointerup', up)
     removeEventListener('pointercancel', cancel)
-    removeEventListener('keydown', key)
+    removeEventListener('keydown', key, true)
     clearInterval(scrollTimer)
     scrollTimer = 0
     if (!started) {
@@ -151,13 +158,15 @@ export function createSortable(opts: SortableOptions) {
     addEventListener('click', swallowClick, { capture: true, once: true })
     setTimeout(() => removeEventListener('click', swallowClick, { capture: true }), 0)
 
+    const mine = turn
+    const item = id
     const original = opts.ids()
     const order = commit ? st.order : null
     if (!commit) st.order = [...original]
     const g = ghost
     // Let the list settle, then glide the ghost into the placeholder.
     requestAnimationFrame(() => {
-      const slot = document.querySelector<HTMLElement>(`[data-sort-id="${CSS.escape(id)}"]:not(.sort-ghost)`)
+      const slot = document.querySelector<HTMLElement>(`[data-sort-id="${CSS.escape(item)}"]:not(.sort-ghost)`)
       if (g && slot) {
         const r = slot.getBoundingClientRect()
         g.classList.remove('lifted')
@@ -167,11 +176,12 @@ export function createSortable(opts: SortableOptions) {
       setTimeout(
         () => {
           g?.remove()
+          if (order && order.join() !== original.join()) opts.commit(order)
+          if (mine !== turn) return
           st.dragging = null
           document.body.classList.remove('is-sorting')
-          if (order && order.join() !== original.join()) opts.commit(order)
           // Keep showing the new order until the saved one arrives, so nothing jumps back.
-          setTimeout(() => (st.order = null), order ? 600 : 0)
+          setTimeout(() => mine === turn && (st.order = null), order ? 600 : 0)
         },
         reduced() ? 0 : GLIDE_MS,
       )
@@ -190,6 +200,7 @@ export function createSortable(opts: SortableOptions) {
   function key(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.preventDefault()
+      e.stopImmediatePropagation()
       finish(false)
     }
   }

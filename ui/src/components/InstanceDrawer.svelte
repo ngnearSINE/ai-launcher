@@ -1,10 +1,11 @@
 <script lang="ts">
   import { api } from '../lib/api'
-  import { deleteInstance } from '../lib/actions'
+  import { copyText, deleteInstance, restart } from '../lib/actions'
   import { bytes, ago } from '../lib/format'
   import { t } from '../lib/i18n.svelte'
-  import { installationOf, instanceById, run, ui } from '../lib/state.svelte'
+  import { installationOf, instanceById, run, toast, ui } from '../lib/state.svelte'
   import type { CliAccount, Instance, InstanceAdvanced, LaunchOptions, Tristate } from '../lib/types'
+  import { layer } from '../lib/layer'
   import { cliOf } from '../lib/usage'
   import StatusBadge from './StatusBadge.svelte'
   import Icon from './Icon.svelte'
@@ -13,16 +14,28 @@
   const inst = $derived(instanceById(ui.drawer))
   const install = $derived(inst ? installationOf(inst) : undefined)
   let tab = $state<'general' | 'launch' | 'advanced'>('general')
-  let size = $state<number | null>(null)
-  let lastId = ''
+  const id = $derived(inst?.id)
 
+  // Measuring a profile reads the whole folder, so only when its row is on screen.
+  // undefined = measuring, null = could not be read.
+  let size = $state<number | null | undefined>(undefined)
   $effect(() => {
-    if (inst && inst.id !== lastId) {
-      lastId = inst.id
-      size = null
-      api.profileSize(inst.id).then((n) => (size = n)).catch(() => (size = null))
-    }
+    const of = id
+    if (tab !== 'advanced' || !of) return
+    size = undefined
+    api.profileSize(of).then((n) => of === id && (size = n)).catch(() => of === id && (size = null))
   })
+
+  /** Fields save when they lose the focus; closing takes them out before that happens. */
+  function close() {
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    ui.drawer = null
+  }
+  function rename(el: HTMLInputElement) {
+    const alias = el.value.trim()
+    if (alias) patch({ alias })
+    else el.value = inst?.alias ?? ''
+  }
 
   // The CLI sign-in this instance may use for its usage, read from local files each time the
   // advanced tab opens (so signing in to the CLI meanwhile shows up). undefined = reading.
@@ -68,28 +81,25 @@
   function envText(e: [string, string][]) {
     return e.map(([k, v]) => `${k}=${v}`).join('\n')
   }
-  function parseEnv(s: string): [string, string][] {
-    return s
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.includes('='))
-      .map((l) => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1)] as [string, string])
+  function saveEnv(text: string) {
+    const lines = text.split('\n').map((l) => l.trim()).filter(Boolean)
+    const bad = lines.filter((l) => l.indexOf('=') < 1)
+    patchLaunch({ env: lines.filter((l) => !bad.includes(l)).map((l) => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1)]) })
+    if (bad.length) toast(t('KEY=VALUE 꼴이 아닌 줄은 저장하지 않았어요: {line}', { line: bad[0] }), 'warn', { duration: 5000 })
   }
   const orgs = $derived(inst?.usage?.report?.orgs ?? [])
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && ui.drawer && !document.querySelector('.scrim') && (ui.drawer = null)} />
-
 {#if inst}
-  <div class="scrim-lite" role="presentation" onmousedown={() => (ui.drawer = null)}></div>
-  <aside class="drawer" aria-label={inst.alias}>
+  <div class="scrim-lite" role="presentation" onmousedown={close}></div>
+  <div class="drawer" role="dialog" aria-label={inst.alias} tabindex="-1" use:layer={close}>
     <header>
       <StatusBadge {inst} size={44} />
       <div class="ttl">
         <div class="name truncate">{inst.alias}</div>
         <div class="muted small truncate">{install?.name}{inst.running ? ` · ${t('실행 중')}` : ''}</div>
       </div>
-      <button class="icon-btn" aria-label={t('닫기')} onclick={() => (ui.drawer = null)}><Icon name="x" size={18} /></button>
+      <button class="icon-btn" aria-label={t('닫기')} onclick={close}><Icon name="x" size={18} /></button>
     </header>
 
     <div class="tabs">
@@ -107,7 +117,7 @@
     <div class="body">
       {#if tab === 'general'}
         <Row label={t('별명')} stack>
-          <input class="input" value={inst.alias} onchange={(e) => patch({ alias: (e.target as HTMLInputElement).value })} />
+          <input class="input" value={inst.alias} aria-label={t('별명')} onchange={(e) => rename(e.currentTarget)} />
         </Row>
         <Row label={t('색')} desc={t('카드·플로팅 런처·작업 표시줄 배지에 쓰여요')} stack>
           <ColorPick value={inst.color} onchange={(c) => patch({ color: c })} />
@@ -137,7 +147,7 @@
           <textarea class="textarea" rows="3" value={argsText(inst.launch.args)} onchange={(e) => patchLaunch({ args: (e.target as HTMLTextAreaElement).value.split('\n').map((s) => s.trim()).filter(Boolean) })}></textarea>
         </Row>
         <Row label={t('환경 변수')} desc="KEY=VALUE" stack>
-          <textarea class="textarea" rows="3" value={envText(inst.launch.env)} onchange={(e) => patchLaunch({ env: parseEnv((e.target as HTMLTextAreaElement).value) })}></textarea>
+          <textarea class="textarea" rows="3" value={envText(inst.launch.env)} onchange={(e) => saveEnv(e.currentTarget.value)}></textarea>
         </Row>
         <Row label={t('런처와 함께 자동 실행')} desc={t('컴퓨터를 켜서 런처가 시작될 때 이 인스턴스도 띄워요')}>
           <Switch checked={inst.launch.autostart} onchange={(v) => patchLaunch({ autostart: v })} />
@@ -152,7 +162,7 @@
             <div class="note">
               <Icon name="info" size={13} />
               <span>{t('이 앱은 다시 시작해야 원래 버튼으로 합쳐져요')}</span>
-              <button class="btn sm" onclick={() => run(api.restart(inst.id))}>{t('다시 시작')}</button>
+              <button class="btn sm" onclick={() => restart(inst)}>{t('다시 시작')}</button>
             </div>
           {/if}
         </Row>
@@ -213,7 +223,7 @@
         <Row label={t('프로필 폴더')} desc={inst.profileDir ?? t('없음')} stack>
           <div class="btns">
             <button class="btn sm" onclick={() => run(api.openProfile(inst.id))}><Icon name="folder" size={13} /> {t('열기')}</button>
-            <span class="faint small">{size === null ? '…' : bytes(size)}</span>
+            <span class="faint small">{size === undefined ? t('크기 재는 중…') : size === null ? '' : bytes(size)}</span>
           </div>
         </Row>
         <Row label={t('바로가기')} stack>
@@ -223,7 +233,9 @@
           </div>
         </Row>
         <Row label={t('작업 표시줄 ID')} desc={inst.appId} stack>
-          <span></span>
+          <div class="btns">
+            <button class="btn sm" onclick={() => copyText(inst.appId, t('복사했어요'))}><Icon name="copy" size={13} /> {t('복사')}</button>
+          </div>
         </Row>
         <div class="danger-zone">
           <button class="btn" onclick={() => run(api.duplicateInstance(inst.id), t('복제했어요'))}><Icon name="copy" size={14} /> {t('복제')}</button>
@@ -231,7 +243,7 @@
         </div>
       {/if}
     </div>
-  </aside>
+  </div>
 {/if}
 
 <style>
@@ -259,7 +271,8 @@
     backdrop-filter: blur(30px) saturate(1.6);
     border: 1px solid var(--line);
     box-shadow: var(--shadow-pop);
-    animation: slide 220ms var(--ease);
+    outline: none;
+    animation: slide 200ms var(--ease);
     overflow: hidden;
   }
   header {

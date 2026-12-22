@@ -4,10 +4,12 @@
   import { api } from '../lib/api'
   import { newInstance, primary } from '../lib/actions'
   import { t } from '../lib/i18n.svelte'
+  import { caps, keysOf } from '../lib/keymap.svelte'
   import { usageInstances } from '../lib/sidebar.svelte'
   import { dialogs, installationOf, run, settings, ui, visibleInstances } from '../lib/state.svelte'
   import type { Instance } from '../lib/types'
-  import { bestClaude, cliNote, cliOf, levelOf, longLabel, mainOrg, scopedOf, usageErrorText, windowsOf } from '../lib/usage'
+  import { bestClaude, cliNote, cliOf, isLaunching, levelOf, longLabel, mainOrg, scopedOf, usageErrorText, windowsOf } from '../lib/usage'
+  import AsyncButton from '../components/AsyncButton.svelte'
   import Icon from '../components/Icon.svelte'
   import StatusBadge from '../components/StatusBadge.svelte'
   import UsageWindow from '../components/UsageWindow.svelte'
@@ -16,7 +18,7 @@
   const all = $derived(visibleInstances())
   const accounts = $derived(usageInstances())
   const running = $derived(all.filter((i) => i.running))
-  const best = $derived(accounts.length > 1 ? bestClaude(all, s) : undefined)
+  const best = $derived(accounts.length > 1 ? bestClaude(all) : undefined)
   // Per-model allowance shown as its own column (the floating bar keeps to 5-hour / weekly).
   const FABLE = /fable/i
   const hasFable = $derived(accounts.some((a) => scopedOf(mainOrg(a), s, FABLE)))
@@ -39,7 +41,7 @@
       <p class="d">{t('설치된 앱을 찾지 못했어요. 앱을 추가하거나 다시 찾아보세요.')}</p>
       <div class="btns">
         <button class="btn primary" onclick={() => (dialogs.addApp = true)}>{t('앱 추가')}</button>
-        <button class="btn" onclick={() => run(api.rescan(), t('다시 찾았어요'))}>{t('다시 찾기')}</button>
+        <AsyncButton class="btn" run={() => run(api.rescan(), t('다시 찾았어요'))}>{t('다시 찾기')}</AsyncButton>
       </div>
     </div>
   {:else}
@@ -54,8 +56,8 @@
           {#if bestWins.w5}<div class={levelOf(bestWins.w5, s)}><dt>{t('5시간')}</dt><dd>{Math.round(bestWins.w5.shown)}%</dd></div>{/if}
           {#if bestWins.ww}<div class={levelOf(bestWins.ww, s)}><dt>{longLabel(bestWins.ww.q)}</dt><dd>{Math.round(bestWins.ww.shown)}%</dd></div>{/if}
         </dl>
-        <button class="btn primary" onclick={() => primary(best)}>
-          {#if best.running}<Icon name="focus" size={14} /> {t('앞으로 가져오기')}{:else}<Icon name="play" size={11} /> {t('열기')}{/if}
+        <button class="btn primary" disabled={isLaunching(best)} onclick={() => primary(best)}>
+          {#if isLaunching(best)}{t('여는 중…')}{:else if best.running}<Icon name="focus" size={14} /> {t('앞으로 가져오기')}{:else}<Icon name="play" size={11} /> {t('열기')}{/if}
         </button>
       </section>
     {/if}
@@ -76,7 +78,7 @@
           {#each accounts as a (a.id)}
             {@const w = windowsOf(mainOrg(a), s)}
             {@const fable = scopedOf(mainOrg(a), s, FABLE)}
-            <div class="tr" role="row" tabindex="0" onclick={() => open(a)} onkeydown={(e) => e.key === 'Enter' && open(a)}>
+            <div class="tr" role="row" tabindex="0" onclick={() => open(a)} onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), open(a))}>
               <div class="acc" role="cell">
                 <StatusBadge inst={a} size={24} />
                 <div class="who">
@@ -115,14 +117,14 @@
           {/each}
         </div>
       {:else}
-        <p class="faint">{t('실행 중인 인스턴스가 없어요. 왼쪽에서 고르거나 Ctrl+K로 찾아 실행하세요.')}</p>
+        <p class="faint">{t('실행 중인 인스턴스가 없어요. 왼쪽에서 고르거나 명령 팔레트로 찾아 실행하세요.')}</p>
       {/if}
     </section>
 
     <p class="foot faint">
       <button class="link" onclick={() => newInstance()}>{t('새 인스턴스')}</button>
       <span>·</span>
-      <button class="link" onclick={() => (ui.palette = true)}>{t('명령 팔레트')} <span class="kbd">Ctrl</span><span class="kbd">K</span></button>
+      <button class="link" onclick={() => (ui.palette = true)}>{t('명령 팔레트')} {#each caps(keysOf('palette')) as c, k (k)}<span class="kbd">{c}</span>{/each}</button>
     </p>
   {/if}
 </div>
@@ -282,6 +284,9 @@
   }
   .tr:hover {
     background: var(--hover);
+  }
+  .tr:not(.th):active {
+    background: var(--press);
   }
   .tr:focus-visible {
     box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent);

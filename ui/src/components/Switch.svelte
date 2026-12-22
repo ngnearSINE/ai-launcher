@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { rowLabel } from './rowLabel'
+
   let { checked, onchange, label = '', disabled = false }: { checked: boolean; onchange: (v: boolean) => void; label?: string; disabled?: boolean } = $props()
+  const row = rowLabel()
 </script>
 
-<button class="sw" class:on={checked} role="switch" aria-checked={checked} aria-label={label} {disabled} onclick={() => onchange(!checked)}>
+<button class="sw" class:on={checked} role="switch" aria-checked={checked} aria-label={label || row?.()} {disabled} onclick={() => onchange(!checked)}>
   <span class="knob"></span>
 </button>
 

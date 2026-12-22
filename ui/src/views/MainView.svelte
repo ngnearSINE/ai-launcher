@@ -3,9 +3,9 @@
   // settings; its first page, the instances, has the instance sidebar and one content pane
   // (overview or an instance). Every keyboard shortcut is resolved here through lib/keymap.
   import { getCurrentWindow } from '@tauri-apps/api/window'
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { api } from '../lib/api'
-  import { deleteInstance, edit, listenUiActions, newInstance, primary, quitInstance, toggleFavorite, undoDelete } from '../lib/actions'
+  import { deleteInstance, edit, listenUiActions, newInstance, primary, quitInstance, restart, toggleFavorite, undoDelete } from '../lib/actions'
   import { cycleTheme, toggleRail } from '../lib/commands.svelte'
   import { t } from '../lib/i18n.svelte'
   import { keysOf, matches, typing } from '../lib/keymap.svelte'
@@ -29,8 +29,10 @@
   const home = $derived(ui.page === 'instances')
   const update = $derived(ui.snap?.update ?? { status: 'idle' as const })
 
+  let maximized = $state(false)
   function measure() {
     ui.narrow = innerWidth < 840
+    win.isMaximized().then((m) => (maximized = m)).catch(() => {})
   }
   onMount(() => {
     measure()
@@ -54,7 +56,12 @@
     const next = order[i < 0 ? (d > 0 ? 0 : order.length - 1) : (i + d + order.length) % order.length]
     goPage('instances')
     ui.selected = next.id
-    queueMicrotask(() => document.querySelector(`[data-sort-id="${next.id}"]`)?.scrollIntoView({ block: 'nearest' }))
+    tick().then(() => {
+      const row = document.querySelector<HTMLElement>(`[data-sort-id="${next.id}"]`)
+      row?.scrollIntoView({ block: 'nearest' })
+      // The focus goes along, so Enter means the row that is highlighted.
+      if (document.activeElement?.matches('[data-sort-id]')) row?.focus({ preventScroll: true })
+    })
   }
 
   function key(e: KeyboardEvent) {
@@ -106,7 +113,7 @@
     if (act('launch') && !(e.target as HTMLElement).closest('button')) return run1(() => primary(sel))
     if (act('edit')) return run1(() => edit(sel))
     if (act('delete')) return run1(() => deleteInstance(sel))
-    if (act('restart') && sel.running) return run1(() => run(api.restart(sel.id)))
+    if (act('restart') && sel.running) return run1(() => restart(sel))
     if (act('quit') && sel.running) return run1(() => quitInstance(sel))
   }
 </script>
@@ -135,9 +142,9 @@
         <span class="upd"><span class="ring spin"></span><span>{t('업데이트 설치 중')}</span></span>
       {/if}
       <div class="winctl">
-        <button aria-label={t('최소화')} onclick={() => win.minimize()}><Icon name="minus" size={14} /></button>
-        <button aria-label={t('최대화')} onclick={() => win.toggleMaximize()}><Icon name="square" size={12} /></button>
-        <button class="close" aria-label={t('닫기')} onclick={() => win.close()}><Icon name="x" size={15} /></button>
+        <button title={t('최소화')} aria-label={t('최소화')} onclick={() => win.minimize()}><Icon name="minus" size={14} /></button>
+        <button title={maximized ? t('이전 크기로') : t('최대화')} aria-label={maximized ? t('이전 크기로') : t('최대화')} onclick={() => win.toggleMaximize()}><Icon name={maximized ? 'restore' : 'square'} size={maximized ? 13 : 12} /></button>
+        <button class="close" title={t('닫기')} aria-label={t('닫기')} onclick={() => win.close()}><Icon name="x" size={15} /></button>
       </div>
     </div>
   </header>

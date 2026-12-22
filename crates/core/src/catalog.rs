@@ -358,6 +358,17 @@ pub fn ctx<'a>(data: &'a StoreFile, env: &'a Env) -> Ctx<'a> {
     Ctx { env, installations: &data.installations }
 }
 
+/// Taskbar identity (AppUserModelID) of an instance's windows on Windows.
+pub fn window_app_id(instance_id: &str) -> String {
+    format!("AiLauncher.{instance_id}")
+}
+
+/// Window class of a web app instance on Linux, as started with it and named in its `.desktop`
+/// file.
+pub fn window_class(instance_id: &str) -> String {
+    format!("AiLauncher-{instance_id}")
+}
+
 /// Effective per-instance switches (instance override, else global setting).
 pub struct Effective {
     pub taskbar_separate: bool,

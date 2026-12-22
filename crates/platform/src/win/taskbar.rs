@@ -36,17 +36,15 @@ unsafe fn set(store: &IPropertyStore, key: &PROPERTYKEY, value: Option<&str>) ->
     r
 }
 
-/// Gives the window its own taskbar group (and pin behaviour).
+/// Gives the window its own taskbar group (and pin behaviour). Without a relaunch command the
+/// relaunch values an earlier call may have left are taken off again.
 pub fn apply(hwnd: isize, id: &WindowIdentity) -> Result<(), String> {
     unsafe {
         let store: IPropertyStore = SHGetPropertyStoreForWindow(HWND(hwnd as _)).map_err(|e| e.to_string())?;
-        if let Some(cmd) = &id.relaunch_command {
-            set(&store, &PKEY_AppUserModel_RelaunchCommand, Some(cmd)).map_err(|e| e.to_string())?;
-            set(&store, &PKEY_AppUserModel_RelaunchDisplayNameResource, Some(&id.display_name)).map_err(|e| e.to_string())?;
-            if let Some(icon) = &id.icon {
-                set(&store, &PKEY_AppUserModel_RelaunchIconResource, Some(icon)).map_err(|e| e.to_string())?;
-            }
-        }
+        let cmd = id.relaunch_command.as_deref();
+        set(&store, &PKEY_AppUserModel_RelaunchCommand, cmd).map_err(|e| e.to_string())?;
+        set(&store, &PKEY_AppUserModel_RelaunchDisplayNameResource, cmd.map(|_| id.display_name.as_str())).map_err(|e| e.to_string())?;
+        set(&store, &PKEY_AppUserModel_RelaunchIconResource, cmd.and(id.icon.as_deref())).map_err(|e| e.to_string())?;
         set(&store, &PKEY_AppUserModel_ID, Some(&id.app_id)).map_err(|e| e.to_string())?;
         store.Commit().map_err(|e| e.to_string())
     }

@@ -75,9 +75,41 @@ pub struct Pending {
 }
 
 fn set(core: &Core, s: UpdateState) {
-    *core.update.lock() = s;
+    let ready = |s: &UpdateState| matches!(s, UpdateState::Ready { .. });
+    let menu_changes = {
+        let mut now = core.update.lock();
+        let changes = ready(&now) != ready(&s);
+        *now = s;
+        changes
+    };
     core.broadcast();
-    crate::tray::refresh(&core.app, core);
+    // The tray menu only offers a finished download; progress does not touch it.
+    if menu_changes {
+        crate::tray::refresh(&core.app, core);
+    }
+}
+
+// ---- coming back after an update --------------------------------------------------------------
+// The installer starts the new version with the old one's arguments. Replaying `--autostart` or
+// `launch <id>` would start apps nobody asked for (at 3 a.m., for the nightly install), so a note
+// says the start is only a continuation and whether the main window was open.
+
+const RESUME_FILE: &str = "resume-after-update";
+const RESUME_MAX_AGE: Duration = Duration::from_secs(15 * 60);
+
+fn leave_resume_note(core: &Core) {
+    use tauri::Manager;
+    let open = core.app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false);
+    let _ = std::fs::write(core.config_dir.join(RESUME_FILE), if open { "open" } else { "hidden" });
+}
+
+/// Whether this start continues after an update; `Some(true)` = the main window was open.
+pub fn take_resume_note(core: &Core) -> Option<bool> {
+    let path = core.config_dir.join(RESUME_FILE);
+    let text = std::fs::read_to_string(&path).ok()?;
+    let age = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    let _ = std::fs::remove_file(&path);
+    (age.unwrap_or_default() < RESUME_MAX_AGE).then(|| text.trim() == "open")
 }
 
 fn in_window(now: DateTime<Local>, hour: u8) -> bool {
@@ -91,12 +123,12 @@ pub fn start(core: Arc<Core>) {
     }
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_CHECK).await;
-        let mut last_check = std::time::Instant::now() - CHECK_EVERY;
+        let mut last_check: Option<std::time::Instant> = None;
         loop {
             let s = core.settings();
-            if s.check_updates && last_check.elapsed() >= CHECK_EVERY {
-                last_check = std::time::Instant::now();
-                check(&core, false).await;
+            if s.check_updates && last_check.is_none_or(|t| t.elapsed() >= CHECK_EVERY) {
+                last_check = Some(std::time::Instant::now());
+                check(&core).await;
             }
             // Nightly install of a downloaded update.
             let ready = matches!(*core.update.lock(), UpdateState::Ready { .. });
@@ -108,9 +140,8 @@ pub fn start(core: Arc<Core>) {
     });
 }
 
-/// Checks and, when there is a newer version, downloads it. `manual` reports failures as errors
-/// the user sees; background checks stay quiet unless something is ready.
-pub async fn check(core: &Arc<Core>, manual: bool) {
+/// Checks and, when there is a newer version, downloads it. Failures only show on the About page.
+pub async fn check(core: &Arc<Core>) {
     let busy = matches!(
         *core.update.lock(),
         UpdateState::Unsupported { .. } | UpdateState::Checking | UpdateState::Downloading { .. } | UpdateState::Ready { .. } | UpdateState::Installing
@@ -139,7 +170,6 @@ pub async fn check(core: &Arc<Core>, manual: bool) {
                 return set(core, UpdateState::Latest { checked_at: Utc::now() });
             }
             let message = if text.contains("error sending request") || text.contains("dns") { "network" } else { "check" };
-            let _ = manual;
             return set(core, UpdateState::Error { message: message.into(), checked_at: Utc::now() });
         }
     };
@@ -204,12 +234,14 @@ pub async fn install(core: &Arc<Core>) -> bool {
     set(core, UpdateState::Installing);
     // Settings and catalog are already on disk; make sure the latest state is flushed.
     let _ = core.store.lock().save();
+    leave_resume_note(core);
     match p.update.install(p.bytes) {
         Ok(()) => {
             core.app.restart();
         }
         Err(e) => {
             log::warn!("update install: {e}");
+            let _ = take_resume_note(core);
             set(core, UpdateState::Error { message: "install".into(), checked_at: Utc::now() });
             false
         }

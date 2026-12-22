@@ -70,12 +70,14 @@ pub fn scan(core: &Arc<Core>, scanner: &mut ProcessScanner) {
 
     let changed = {
         let mut rt = core.runtime.write();
-        let changed = rt.by_instance != by_instance;
-        if changed {
+        rt.scanned = true;
+        let same_view = rt.by_instance.len() == by_instance.len()
+            && by_instance.iter().all(|(id, r)| rt.by_instance.get(id).is_some_and(|old| old.looks_like(r)));
+        if rt.by_instance != by_instance {
             rt.pid_index = by_instance.iter().flat_map(|(id, r)| r.pids.iter().map(move |p| (*p, id.clone()))).collect();
             rt.by_instance = by_instance;
         }
-        changed
+        !same_view
     };
     if changed {
         core.broadcast();

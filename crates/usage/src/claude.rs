@@ -8,13 +8,13 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use serde_json::Value;
 
 use crate::crypto::decrypt_os_crypt;
-use crate::json::pct;
+use crate::http;
+use crate::json::{pct, time};
 use crate::model::*;
 
 const API: &str = "https://api.anthropic.com/api/oauth";
@@ -61,7 +61,7 @@ pub fn read_session(profile_dir: &Path, now_ms: i64) -> Result<ProfileSession, U
     let config = std::fs::read(profile_dir.join("config.json")).map_err(|_| UsageError::NotSignedIn)?;
     let config: Value = serde_json::from_slice(&config).map_err(|_| UsageError::Format("config.json".into()))?;
     let encoded = config.get("oauth:tokenCacheV2").and_then(Value::as_str).ok_or(UsageError::NotSignedIn)?;
-    let mut plain = decrypt_os_crypt(profile_dir, encoded)?;
+    let mut plain = decrypt_os_crypt("Claude", profile_dir, encoded)?;
     let cache: Result<Value, _> = serde_json::from_slice(&plain);
     plain.iter_mut().for_each(|b| *b = 0);
     let cache = cache.map_err(|_| UsageError::Decrypt("json".into()))?;
@@ -131,10 +131,6 @@ pub fn plan_label(org_type: &str, tier: Option<&str>) -> String {
             c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
         }
     }
-}
-
-fn time(v: &Value) -> Option<DateTime<Utc>> {
-    v.as_str().and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|d| d.with_timezone(&Utc))
 }
 
 fn clean_label(s: &str) -> String {
@@ -269,24 +265,8 @@ pub fn parse_usage(raw: &Value) -> Result<(Vec<Quota>, Vec<Share>, Vec<String>),
 }
 
 async fn get(client: &reqwest::Client, path: &str, token: &str) -> Result<Value, UsageError> {
-    let res = client
-        .get(format!("{API}/{path}"))
-        .bearer_auth(token)
-        .header("anthropic-beta", "oauth-2025-04-20")
-        .header("accept", "application/json")
-        .timeout(Duration::from_secs(8))
-        .send()
-        .await
-        .map_err(|e| UsageError::Network(e.without_url().to_string()))?;
-    let status = res.status().as_u16();
-    if status == 429 {
-        let wait = res.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok()).unwrap_or(300);
-        return Err(UsageError::RateLimited(wait));
-    }
-    if !(200..300).contains(&status) {
-        return Err(UsageError::Http(status));
-    }
-    res.json::<Value>().await.map_err(|_| UsageError::Format(path.into()))
+    let req = client.get(format!("{API}/{path}")).bearer_auth(token).header("anthropic-beta", "oauth-2025-04-20");
+    http::json(req, path).await
 }
 
 /// Usage of every organisation the profile's signed-in account holds a token for.

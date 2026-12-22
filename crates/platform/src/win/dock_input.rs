@@ -24,8 +24,8 @@ use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, EnumChildWindows, GetMessageW, GetWindowRect, IsWindow, IsWindowVisible, PostMessageW, PostThreadMessageW, SetWindowsHookExW,
-    TranslateMessage, UnhookWindowsHookEx, HC_ACTION, MSG, MSLLHOOKSTRUCT, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    CallNextHookEx, DispatchMessageW, EnumChildWindows, GetMessageW, GetWindowRect, IsWindow, IsWindowVisible, PeekMessageW, PostMessageW, PostThreadMessageW, SetWindowsHookExW,
+    TranslateMessage, UnhookWindowsHookEx, HC_ACTION, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
     WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
 
@@ -38,8 +38,9 @@ const MK_MBUTTON: usize = 0x0010;
 static HOST: AtomicIsize = AtomicIsize::new(0);
 /// The web view's input window inside it (found on demand, re-found when it goes away).
 static TARGET: AtomicIsize = AtomicIsize::new(0);
-/// Hook thread id (0 = not running).
+/// Hook thread id (0 = not running, `STARTING` = on its way).
 static THREAD: AtomicU32 = AtomicU32::new(0);
+const STARTING: u32 = u32::MAX;
 /// Buttons held as seen by the hook (`MK_*` bits), and whether a press started on the host.
 static BUTTONS: AtomicIsize = AtomicIsize::new(0);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
@@ -49,23 +50,32 @@ static INSIDE: AtomicBool = AtomicBool::new(false);
 pub fn start(host: isize) {
     HOST.store(host, Ordering::SeqCst);
     TARGET.store(0, Ordering::SeqCst);
-    if THREAD.load(Ordering::SeqCst) != 0 {
+    if THREAD.compare_exchange(0, STARTING, Ordering::SeqCst, Ordering::SeqCst).is_err() {
         return;
     }
+    BUTTONS.store(0, Ordering::SeqCst);
     std::thread::spawn(|| unsafe {
         let module = GetModuleHandleW(PCWSTR::null()).ok().map(|m| m.into());
         let Ok(hook) = SetWindowsHookExW(WH_MOUSE_LL, Some(proc), module, 0) else {
             log::warn!("docked input: mouse hook refused");
+            THREAD.store(0, Ordering::SeqCst);
             return;
         };
-        THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
+        let me = GetCurrentThreadId();
+        // Makes the message queue, so a `stop` right after this finds one to post to.
         let mut msg = MSG::default();
+        let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+        if THREAD.compare_exchange(STARTING, me, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            let _ = UnhookWindowsHookEx(hook); // stopped meanwhile
+            return;
+        }
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
         let _ = UnhookWindowsHookEx(hook);
-        THREAD.store(0, Ordering::SeqCst);
+        // `stop` already cleared it; a new hook thread may own it by now.
+        let _ = THREAD.compare_exchange(me, 0, Ordering::SeqCst, Ordering::SeqCst);
     });
 }
 
@@ -85,8 +95,9 @@ pub fn stop() {
     TARGET.store(0, Ordering::SeqCst);
     CAPTURED.store(false, Ordering::SeqCst);
     INSIDE.store(false, Ordering::SeqCst);
-    let id = THREAD.load(Ordering::SeqCst);
-    if id != 0 {
+    // Taken over here, not when the thread ends: docking again right away must start a new hook.
+    let id = THREAD.swap(0, Ordering::SeqCst);
+    if id != 0 && id != STARTING {
         let _ = unsafe { PostThreadMessageW(id, WM_QUIT, WPARAM(0), LPARAM(0)) };
     }
 }

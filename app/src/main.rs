@@ -22,7 +22,7 @@ mod windows;
 
 use std::sync::Arc;
 
-use tauri::{Manager, RunEvent, WindowEvent};
+use tauri::{Manager, RunEvent};
 
 use crate::core::Core;
 
@@ -72,20 +72,12 @@ fn main() {
         .on_window_event(|window, event| windows::on_event(window, event))
         .build(tauri::generate_context!())
         .expect("failed to start AI Launcher")
-        .run(|app, event| {
+        .run(|_, event| {
             // Keep running in the tray when every window is closed.
             if let RunEvent::ExitRequested { api, code, .. } = event {
                 if code.is_none() {
                     api.prevent_exit();
                 }
             }
-            let _ = app;
         });
-}
-
-#[allow(dead_code)]
-fn _assert_send_sync() {
-    fn f<T: Send + Sync>() {}
-    f::<Core>();
-    let _ = WindowEvent::Focused(true);
 }

@@ -16,6 +16,14 @@ use crate::snapshot::{self, Snapshot};
 type Res<T> = Result<T, String>;
 type C<'a> = State<'a, Arc<Core>>;
 
+/// Runs a command's work off the window thread. A plain (synchronous) command holds that thread,
+/// so starting a program, moving a folder to the recycle bin or reading the disk there freezes
+/// every window until it is done.
+async fn off_main<T: Send + 'static>(core: C<'_>, f: impl FnOnce(&Arc<Core>) -> Res<T> + Send + 'static) -> Res<T> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || f(&core)).await.map_err(|e| e.to_string())?
+}
+
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         get_state,
@@ -144,7 +152,6 @@ async fn fit_float(app: AppHandle, core: State<'_, Arc<Core>>, layout: crate::wi
     Ok(())
 }
 
-
 /// Adds an installed browser web app (from the Start menu) with its default instance.
 #[tauri::command]
 fn add_installed_web_app(core: C, app_id: String) -> Res<String> {
@@ -173,7 +180,7 @@ async fn check_update(core: State<'_, Arc<Core>>) -> Res<()> {
             *s = crate::updater::UpdateState::Idle;
         }
     }
-    crate::updater::check(&core, true).await;
+    crate::updater::check(&core).await;
     Ok(())
 }
 
@@ -194,32 +201,32 @@ fn get_state(core: C) -> Snapshot {
 }
 
 #[tauri::command]
-fn launch(core: C, id: String) -> Res<()> {
-    core.launch(&id)
+async fn launch(core: C<'_>, id: String) -> Res<()> {
+    off_main(core, move |core| core.launch(&id)).await
 }
 
 #[tauri::command]
-fn focus(core: C, id: String) -> bool {
-    core.focus(&id)
+async fn focus(core: C<'_>, id: String) -> Res<bool> {
+    off_main(core, move |core| Ok(core.focus(&id))).await
 }
 
 #[tauri::command]
-fn close_windows(core: C, id: String) -> bool {
-    core.close_windows(&id)
+async fn close_windows(core: C<'_>, id: String) -> Res<bool> {
+    off_main(core, move |core| Ok(core.close_windows(&id))).await
 }
 
 #[tauri::command]
-fn quit(core: C, id: String) -> usize {
-    core.quit(&id)
+async fn quit(core: C<'_>, id: String) -> Res<usize> {
+    off_main(core, move |core| Ok(core.quit(&id))).await
 }
 
 #[tauri::command]
-fn restart(core: C, id: String) -> Res<()> {
-    core.restart(&id)
+async fn restart(core: C<'_>, id: String) -> Res<()> {
+    off_main(core, move |core| core.restart(&id)).await
 }
 
 #[tauri::command]
-fn create_instance(core: C, installation_id: String, alias: String, color: Option<String>, group_id: Option<String>, use_default: Option<bool>, launch_now: Option<bool>) -> Res<String> {
+fn create_instance(core: C, installation_id: String, alias: String, color: Option<String>, group_id: Option<String>, use_default: Option<bool>) -> Res<String> {
     let inst = core.mutate(true, |d| {
         let mut inst = catalog::create_instance(d, &core.registry, &core.env, &installation_id, &alias, color, use_default.unwrap_or(false))?;
         inst.group_id = group_id.filter(|g| d.groups.iter().any(|x| &x.id == g));
@@ -230,9 +237,6 @@ fn create_instance(core: C, installation_id: String, alias: String, color: Optio
     })?;
     if let Some(dir) = inst.profile.dir() {
         let _ = std::fs::create_dir_all(dir);
-    }
-    if launch_now.unwrap_or(false) {
-        core.launch(&inst.id)?;
     }
     Ok(inst.id)
 }
@@ -277,9 +281,13 @@ fn duplicate_instance(core: C, id: String) -> Res<String> {
 /// (or are deleted when the user turned the recycle bin off). The app's default folder is never
 /// touched.
 #[tauri::command]
-fn delete_instance(core: C, id: String, delete_data: bool) -> Res<Vec<String>> {
-    let inst = core.instance(&id).ok_or("instance-missing")?;
-    if core.run_info(&id).is_some() && delete_data {
+async fn delete_instance(core: C<'_>, id: String, delete_data: bool) -> Res<Vec<String>> {
+    off_main(core, move |core| delete(core, &id, delete_data)).await
+}
+
+fn delete(core: &Core, id: &str, delete_data: bool) -> Res<Vec<String>> {
+    let inst = core.instance(id).ok_or("instance-missing")?;
+    if core.run_info(id).is_some() && delete_data {
         return Err("instance-running".into());
     }
     let paths: Vec<PathBuf> = {
@@ -302,7 +310,7 @@ fn delete_instance(core: C, id: String, delete_data: bool) -> Res<Vec<String>> {
         }
         Ok(())
     })?;
-    let _ = std::fs::remove_file(crate::shortcuts::start_menu_path(&core, &inst));
+    let _ = std::fs::remove_file(crate::shortcuts::start_menu_path(core, &inst));
     Ok(removed)
 }
 
@@ -362,7 +370,17 @@ fn add_installation(core: C, path: String, name: Option<String>) -> Res<String> 
     }
     let id = install.id.clone();
     core.mutate(true, |d| {
-        d.installations.push(install.clone());
+        // Picked by hand although it is already listed: show it again instead of listing it twice.
+        d.dismissed.retain(|x| x != &id);
+        if let Some(known) = d.installations.iter_mut().find(|i| i.id == id) {
+            known.hidden = false;
+            known.present = true;
+            if d.instances.iter().any(|i| i.installation_id == id) {
+                return Ok(());
+            }
+        } else {
+            d.installations.push(install.clone());
+        }
         let alias = install.name.clone();
         catalog::create_instance(d, &core.registry, &core.env, &id, &alias, None, true)?;
         Ok(())
@@ -434,6 +452,8 @@ fn update_installation(core: C, id: String, patch: Value) -> Res<()> {
 /// remembered as dismissed so a rescan does not bring them back.
 #[tauri::command]
 fn remove_installation(core: C, id: String, with_instances: bool) -> Res<()> {
+    let gone: Vec<Instance> = core.store.lock().data.instances.iter().filter(|i| i.installation_id == id).cloned().collect();
+    let shortcuts: Vec<PathBuf> = gone.iter().map(|i| crate::shortcuts::start_menu_path(&core, i)).collect();
     core.mutate(true, |d| {
         let has = d.instances.iter().any(|i| i.installation_id == id);
         if has && !with_instances {
@@ -441,31 +461,83 @@ fn remove_installation(core: C, id: String, with_instances: bool) -> Res<()> {
         }
         d.instances.retain(|i| i.installation_id != id);
         if let Some(i) = d.installations.iter().find(|i| i.id == id) {
-            if i.source == launcher_core::InstallSource::Detected {
+            if i.source == launcher_core::InstallSource::Detected && !d.dismissed.contains(&id) {
                 d.dismissed.push(id.clone());
             }
         }
         d.installations.retain(|i| i.id != id);
         Ok(())
-    })
+    })?;
+    for link in shortcuts {
+        let _ = std::fs::remove_file(link);
+    }
+    Ok(())
 }
 
 #[tauri::command]
-fn rescan(core: C) -> Res<()> {
-    core.mutate(true, |d| {
-        d.dismissed.clear();
+async fn rescan(core: C<'_>) -> Res<()> {
+    off_main(core, |core| {
+        core.mutate(true, |d| {
+            d.dismissed.clear();
+            Ok(())
+        })?;
+        core.sync_catalog();
         Ok(())
-    })?;
-    core.sync_catalog();
-    Ok(())
+    })
+    .await
+}
+
+/// Names of the settings that differ, as the UI spells them.
+fn changed_keys(before: &Settings, now: &Settings) -> Vec<String> {
+    let (Ok(Value::Object(before)), Ok(Value::Object(now))) = (serde_json::to_value(before), serde_json::to_value(now)) else {
+        return Vec::new();
+    };
+    now.into_iter().filter(|(k, v)| before.get(k) != Some(v)).map(|(k, _)| k).collect()
+}
+
+/// Puts changed settings into effect (`before` = what was in effect). Editing, resetting and
+/// importing settings all end here, so none of them can forget a part.
+fn apply_settings(app: &AppHandle, core: &Arc<Core>, before: &Settings) {
+    let now = core.settings();
+    let keys = changed_keys(before, &now);
+    let any = |f: &dyn Fn(&str) -> bool| keys.iter().any(|k| f(k));
+    if any(&|k| k.contains("otkey")) {
+        crate::hotkeys::apply(app, core);
+    }
+    if any(&|k| k.starts_with("float") && k != "floatPosition") {
+        #[cfg(windows)]
+        if before.float_docked && !now.float_docked {
+            let (app2, core2) = (app.clone(), core.clone());
+            let _ = app.run_on_main_thread(move || crate::dock::undock(&app2, &core2));
+        }
+        crate::windows::sync_float(app, core);
+    }
+    if before.float_position.is_some() && now.float_position.is_none() && !before.float_docked && !now.float_docked {
+        crate::windows::reset_float_position(app);
+    }
+    if any(&|k| matches!(k, "glass" | "theme" | "backgroundEffect")) {
+        crate::windows::apply_appearance(app, core);
+    }
+    if any(&|k| k == "startWithOs") {
+        core.sync_autostart();
+    }
+    #[cfg(windows)]
+    if any(&|k| k.starts_with("taskbar")) {
+        crate::taskbar::invalidate();
+    }
+    // Only these change what is read; the other usage settings are about how it is drawn.
+    if any(&|k| matches!(k, "usageEnabled" | "usageRefreshMinutes")) {
+        crate::usage::refresh_now(core, None);
+    }
 }
 
 // Commands that may create windows are async: creating a window from a synchronous command
 // deadlocks on Windows (the IPC handler holds the main thread).
 #[tauri::command]
 async fn update_settings(app: AppHandle, core: State<'_, Arc<Core>>, patch: Value) -> Res<()> {
-    core.mutate(true, |d| {
-        let mut v = serde_json::to_value(&d.settings).map_err(|e| e.to_string())?;
+    let before = core.mutate(true, |d| {
+        let before = d.settings.clone();
+        let mut v = serde_json::to_value(&before).map_err(|e| e.to_string())?;
         if let (Some(t), Some(p)) = (v.as_object_mut(), patch.as_object()) {
             for (k, val) in p {
                 if t.contains_key(k) {
@@ -474,47 +546,24 @@ async fn update_settings(app: AppHandle, core: State<'_, Arc<Core>>, patch: Valu
             }
         }
         d.settings = serde_json::from_value::<Settings>(v).map_err(|e| e.to_string())?;
-        Ok(())
+        Ok(before)
     })?;
-    let keys: Vec<&str> = patch.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
-    if keys.iter().any(|k| k.contains("otkey")) {
-        crate::hotkeys::apply(&app, &core);
-    }
-    if keys.iter().any(|k| k.starts_with("float")) {
-        crate::windows::sync_float(&app, &core);
-    }
-    if keys.iter().any(|k| *k == "glass" || *k == "theme" || *k == "backgroundEffect") {
-        crate::windows::apply_appearance(&app, &core);
-    }
-    if keys.contains(&"startWithOs") {
-        core.sync_autostart();
-    }
-    if keys.iter().any(|k| k.starts_with("taskbar")) {
-        #[cfg(windows)]
-        crate::taskbar::invalidate();
-    }
-    if keys.iter().any(|k| k.starts_with("usage")) {
-        crate::usage::refresh_now(&core, None);
-    }
+    apply_settings(&app, &core, &before);
     Ok(())
 }
 
 #[tauri::command]
 async fn reset_settings(app: AppHandle, core: State<'_, Arc<Core>>) -> Res<()> {
-    core.mutate(true, |d| {
-        d.settings = Settings::default();
-        Ok(())
-    })?;
-    crate::hotkeys::apply(&app, &core);
-    crate::windows::sync_float(&app, &core);
-    crate::windows::apply_appearance(&app, &core);
-    core.sync_autostart();
+    let before = core.mutate(true, |d| Ok(std::mem::take(&mut d.settings)))?;
+    apply_settings(&app, &core, &before);
     Ok(())
 }
 
+/// Reads usage again now. When every source asked for is still rate limited, returns when the
+/// first of them is read next instead.
 #[tauri::command]
-fn refresh_usage(core: C, id: Option<String>) {
-    crate::usage::refresh_now(&core, id.as_deref());
+fn refresh_usage(core: C, id: Option<String>) -> Option<chrono::DateTime<chrono::Utc>> {
+    crate::usage::refresh_now(&core, id.as_deref())
 }
 
 /// The sign-in a CLI usage source holds on this computer (`codex`, `grok`, `agy`), read from
@@ -553,8 +602,8 @@ fn open_config_dir(app: AppHandle, core: C) -> Res<()> {
 /// `place`: `desktop` or `startMenu`. The shortcut carries the instance's taskbar ID, so pinning
 /// it and the running window share one button.
 #[tauri::command]
-fn create_shortcut(core: C, id: String, place: String) -> Res<String> {
-    crate::shortcuts::create(&core, &id, &place).map(|p| p.display().to_string())
+async fn create_shortcut(core: C<'_>, id: String, place: String) -> Res<String> {
+    off_main(core, move |core| crate::shortcuts::create(core, &id, &place).map(|p| p.display().to_string())).await
 }
 
 /// Size of the instance's own folders in bytes (default profiles report the app folder).
@@ -562,7 +611,7 @@ fn create_shortcut(core: C, id: String, place: String) -> Res<String> {
 async fn profile_size(core: State<'_, Arc<Core>>, id: String) -> Res<u64> {
     let inst = core.instance(&id).ok_or("instance-missing")?;
     let dir = core.profile_dir_of(&inst).ok_or("no-profile")?;
-    Ok(tauri::async_runtime::spawn_blocking(move || dir_size(&dir)).await.unwrap_or(0))
+    Ok(tauri::async_runtime::spawn_blocking(move || dir_size(&dir)).await.map_err(|e| e.to_string())?)
 }
 
 #[derive(serde::Serialize)]
@@ -600,11 +649,13 @@ fn export_catalog(core: C, path: String) -> Res<()> {
 /// Replaces settings, groups and instance definitions from an exported file. Installations are
 /// re-detected on this machine; instances whose app is missing stay listed as unavailable.
 #[tauri::command]
-fn import_catalog(core: C, path: String) -> Res<()> {
+async fn import_catalog(app: AppHandle, core: State<'_, Arc<Core>>, path: String) -> Res<()> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let incoming: launcher_core::store::StoreFile = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    core.mutate(true, |d| {
-        d.settings = incoming.settings;
+    let mut settings = incoming.settings;
+    settings.migrate();
+    let before = core.mutate(true, |d| {
+        let before = std::mem::replace(&mut d.settings, settings);
         d.groups = incoming.groups;
         for inst in incoming.instances {
             if !d.instances.iter().any(|i| i.id == inst.id) {
@@ -616,10 +667,14 @@ fn import_catalog(core: C, path: String) -> Res<()> {
                 d.installations.push(inst);
             }
         }
-        Ok(())
+        Ok(before)
     })?;
-    core.sync_catalog();
-    Ok(())
+    apply_settings(&app, &core, &before);
+    off_main(core, |core| {
+        core.sync_catalog();
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -636,8 +691,8 @@ fn hide_window(app: AppHandle, label: String) {
 }
 
 #[tauri::command]
-fn launch_best_claude(core: C) -> Res<String> {
-    core.launch_best_claude()
+async fn launch_best_claude(core: C<'_>) -> Res<String> {
+    off_main(core, |core| core.launch_best_claude()).await
 }
 
 #[tauri::command]

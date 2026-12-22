@@ -20,6 +20,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use serde_json::Value;
 
 use crate::crypto::decrypt_os_crypt;
+use crate::http;
 use crate::json::pct;
 use crate::model::*;
 
@@ -92,7 +93,7 @@ fn unwrap_safe_storage(dir: &Path, stored: &str) -> Result<String, UsageError> {
     let stored = stored.trim().trim_matches('"');
     let Some(rest) = stored.strip_prefix(SAFE_STORAGE) else { return Ok(stored.to_string()) };
     let (_version, blob) = rest.split_once(':').ok_or(UsageError::Decrypt("envelope".into()))?;
-    let plain = decrypt_os_crypt(dir, blob)?;
+    let plain = decrypt_os_crypt("Cursor", dir, blob)?;
     String::from_utf8(plain).map_err(|_| UsageError::Decrypt("utf8".into()))
 }
 
@@ -157,12 +158,12 @@ fn active_grok_account(accounts: &Value) -> Result<&Value, UsageError> {
 fn grok_session(dir: &Path, now: DateTime<Utc>) -> Result<Session, UsageError> {
     let accounts = grok_accounts(dir).ok_or(UsageError::NotSignedIn)?;
     let account = active_grok_account(&accounts)?;
-    let token = decrypt_os_crypt(dir, account["cursor-access-token"].as_str().unwrap_or_default())?;
+    let token = decrypt_os_crypt("Grok Bot", dir, account["cursor-access-token"].as_str().unwrap_or_default())?;
     let token = String::from_utf8(token).map_err(|_| UsageError::Decrypt("utf8".into()))?;
     // The profile is optional: without it the card simply shows no address.
     let email = account["cursor-account-profile"]
         .as_str()
-        .and_then(|p| decrypt_os_crypt(dir, p).ok())
+        .and_then(|p| decrypt_os_crypt("Grok Bot", dir, p).ok())
         .and_then(|p| serde_json::from_slice::<Value>(&p).ok())
         .and_then(|p| p["email"].as_str().map(str::to_string))
         .unwrap_or_default();
@@ -358,22 +359,7 @@ fn cookie(s: &Session) -> String {
 }
 
 async fn call(req: reqwest::RequestBuilder, what: &str) -> Result<Value, UsageError> {
-    let res = req
-        .header("accept", "application/json")
-        .timeout(Duration::from_secs(8))
-        .send()
-        .await
-        .map_err(|e| UsageError::Network(e.without_url().to_string()))?;
-    let status = res.status().as_u16();
-    match status {
-        429 => {
-            let wait = res.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok()).unwrap_or(300);
-            Err(UsageError::RateLimited(wait))
-        }
-        401 | 403 => Err(UsageError::SessionExpired),
-        s if !(200..300).contains(&s) => Err(UsageError::Http(s)),
-        _ => res.json::<Value>().await.map_err(|_| UsageError::Format(what.into())),
-    }
+    http::json(req, what).await.map_err(http::signed_out)
 }
 
 /// Usage of the account signed in to `dir`, as one organisation.

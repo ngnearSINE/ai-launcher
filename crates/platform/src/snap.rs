@@ -60,35 +60,6 @@ pub fn snap(r: Rect, areas: &[Rect], windows: &[Rect], dist: i32) -> Rect {
     r.shifted(dx, dy)
 }
 
-/// Keeps the width:height ratio of `start` while one edge or corner of a window is dragged.
-/// `edge` follows Windows `WMSZ_*` (1 left, 2 right, 3 top, 4 top-left, 5 top-right, 6 bottom,
-/// 7 bottom-left, 8 bottom-right). The side opposite the dragged one stays put.
-pub fn keep_ratio(r: Rect, start: Rect, edge: u32, min_w: i32) -> Rect {
-    if start.width() <= 0 || start.height() <= 0 {
-        return r;
-    }
-    let ratio = start.height() as f64 / start.width() as f64;
-    // Which length drives: a side edge drives width, top/bottom drive height, a corner takes
-    // whichever grew more relative to the start.
-    let by_width = match edge {
-        1 | 2 => true,
-        3 | 6 => false,
-        _ => (r.width() as f64 / start.width() as f64 - 1.0).abs() >= (r.height() as f64 / start.height() as f64 - 1.0).abs(),
-    };
-    let (w, h) = if by_width {
-        let w = r.width().max(min_w);
-        (w, (w as f64 * ratio).round() as i32)
-    } else {
-        let h = r.height().max((min_w as f64 * ratio).round() as i32);
-        ((h as f64 / ratio).round() as i32, h)
-    };
-    let left_moves = matches!(edge, 1 | 4 | 7);
-    let top_moves = matches!(edge, 3 | 4 | 5);
-    let (left, right) = if left_moves { (r.right - w, r.right) } else { (r.left, r.left + w) };
-    let (top, bottom) = if top_moves { (r.bottom - h, r.bottom) } else { (r.top, r.top + h) };
-    Rect { left, top, right, bottom }
-}
-
 /// The rectangle a resize means: `start` with the dragged edge(s) moved by how far the cursor
 /// moved (`dx`, `dy`) since the drag began. Used instead of the rectangle Windows proposes in
 /// `WM_SIZING`, which is already widened to the system's minimum tracking size (136 px at
@@ -178,14 +149,6 @@ pub fn strip_sizing(r: Rect, start: Rect, edge: u32, s: &Strip) -> Rect {
         1 => Rect { left: r.right - len, ..start.with_right(r.right) },
         _ => Rect { right: start.left + len, ..start },
     }
-}
-
-/// Cells a strip of `len` physical px along its axis shows.
-pub fn cells_for(len: f64, s: &Strip) -> usize {
-    if s.cell <= 0.0 {
-        return s.total;
-    }
-    (((len - s.fixed) / s.cell).round().max(1.0) as usize).min(s.total.max(1))
 }
 
 impl Rect {
@@ -292,19 +255,5 @@ mod tests {
         assert_eq!(r.height(), 360);
         // Long sides scale instead (see `side_drag_scales_and_keeps_the_cells`).
         assert_eq!(strip_sizing(Rect::new(90, 100, 160, 360), start, 1, &s), Rect::new(90, 100, 160, 403));
-        assert_eq!(cells_for(310.0, &s), 5);
-        assert_eq!(cells_for(10.0, &s), 1);
-    }
-
-    #[test]
-    fn ratio_kept_while_resizing() {
-        let start = Rect::new(100, 100, 180, 500); // 80×400
-        // Bottom-right corner dragged down by 100: height drives, width follows.
-        let r = keep_ratio(Rect::new(100, 100, 182, 600), start, 8, 20);
-        assert_eq!((r.width(), r.height()), (100, 500));
-        assert_eq!((r.left, r.top), (100, 100));
-        // Bottom-left corner: the right edge stays.
-        let r = keep_ratio(Rect::new(80, 100, 180, 500), start, 7, 20);
-        assert_eq!((r.right, r.top, r.width(), r.height()), (180, 100, 100, 500));
     }
 }

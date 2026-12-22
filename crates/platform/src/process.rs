@@ -49,13 +49,15 @@ impl ProcessScanner {
             true,
             ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
         );
-        let wanted: Vec<sysinfo::Pid> = self
+        let mut wanted: Vec<sysinfo::Pid> = self
             .sys
             .processes()
             .iter()
             .filter(|(_, p)| names.contains(&p.name().to_string_lossy().to_lowercase()))
             .map(|(pid, _)| *pid)
             .collect();
+        // sysinfo keeps them in a hash map; a fixed order makes equal scans compare equal.
+        wanted.sort_unstable();
         if wanted.is_empty() {
             return Vec::new();
         }

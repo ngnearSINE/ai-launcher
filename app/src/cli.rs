@@ -29,10 +29,7 @@ pub fn parse(args: &[String]) -> Cli {
             "quick" | "--quick" => c.quick = true,
             "show" | "--show" => c.show = true,
             "--hidden" | "--minimized" => c.hidden = true,
-            "--autostart" => {
-                c.autostart = true;
-                c.hidden = true;
-            }
+            "--autostart" => c.autostart = true,
             _ => {}
         }
     }
@@ -40,13 +37,21 @@ pub fn parse(args: &[String]) -> Cli {
 }
 
 /// Arguments that start one instance (`launch <id>`), as written into shortcuts and relaunch commands.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn launch_args(id: &str) -> String {
     format!("{LAUNCH} {id}")
 }
 
 /// `first` is true for the process's own arguments at start-up.
 pub fn handle(app: &AppHandle, core: &Arc<Core>, cmd: &Cli, first: bool) {
+    if first {
+        if let Some(open) = crate::updater::take_resume_note(core) {
+            log::info!("continuing after an update (main window open: {open})");
+            if open {
+                crate::windows::show_main(app);
+            }
+            return;
+        }
+    }
     if cmd.autostart {
         core.launch_autostart_instances();
     }
@@ -61,7 +66,7 @@ pub fn handle(app: &AppHandle, core: &Arc<Core>, cmd: &Cli, first: bool) {
         crate::windows::show_quick(app, None);
         return;
     }
-    let start_hidden = first && (cmd.hidden || core.settings().start_hidden && cmd.autostart);
+    let start_hidden = first && (cmd.hidden || (cmd.autostart && core.settings().start_hidden));
     if cmd.show || !start_hidden {
         crate::windows::show_main(app);
     }

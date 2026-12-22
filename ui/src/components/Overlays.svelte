@@ -88,7 +88,7 @@
     border: 1px solid var(--line);
     box-shadow: var(--shadow-pop);
     font-size: var(--fs-13);
-    animation: up 140ms var(--ease);
+    animation: pop 140ms var(--ease);
   }
   .ic {
     display: grid;
@@ -131,11 +131,5 @@
   }
   .x:hover {
     background: var(--surface-hover);
-  }
-  @keyframes up {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
   }
 </style>

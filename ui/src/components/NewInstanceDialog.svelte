@@ -1,16 +1,18 @@
 <script lang="ts">
+  import { start } from '../lib/actions'
   import { api } from '../lib/api'
   import { t } from '../lib/i18n.svelte'
-  import { dialogs, run, ui } from '../lib/state.svelte'
+  import { dialogs, goPage, run, ui } from '../lib/state.svelte'
   import Modal from './Modal.svelte'
   import Icon from './Icon.svelte'
-  import { ColorPick, Switch } from './controls'
+  import { AsyncButton, ColorPick, Switch } from './controls'
 
   const installs = $derived((ui.snap?.installations ?? []).filter((i) => i.present && !i.hidden))
-  const initial = typeof dialogs.newInstance === 'string' ? dialogs.newInstance : undefined
-  let installationId = $state(initial ?? '')
+  let installationId = $state('')
   $effect(() => {
-    if (!installationId && installs.length) installationId = installs[0].id
+    // The app asked for, or the one just added from here (AddAppDialog).
+    if (typeof dialogs.newInstance === 'string') installationId = dialogs.newInstance
+    else if (!installationId && installs.length) installationId = installs[0].id
   })
   const install = $derived(installs.find((i) => i.id === installationId))
   const count = $derived((ui.snap?.instances ?? []).filter((i) => i.installationId === installationId).length)
@@ -28,7 +30,7 @@
     dialogs.newInstance = false
   }
   async function create() {
-    if (!install) return
+    if (!install || busy) return
     busy = true
     const id = await run(
       api.createInstance({
@@ -37,11 +39,14 @@
         color,
         groupId: groupId || null,
         useDefault: useDefault && defaultFree,
-        launchNow,
       }),
     )
     busy = false
-    if (id) close()
+    if (!id) return
+    close()
+    goPage('instances')
+    ui.selected = id
+    if (launchNow) start(id)
   }
 </script>
 
@@ -50,7 +55,7 @@
     <span class="lb">{t('앱')}</span>
     <div class="apps">
       {#each installs as i (i.id)}
-        <button class="app" class:on={i.id === installationId} onclick={() => (installationId = i.id)}>
+        <button class="app" class:on={i.id === installationId} aria-pressed={i.id === installationId} onclick={() => (dialogs.newInstance = i.id)}>
           {#if ui.icons[i.id]}<img src={ui.icons[i.id]} alt="" />{:else}<span class="tile" style:background={i.brand.color}>{i.brand.letter}</span>{/if}
           <span class="truncate">{i.name}</span>
         </button>
@@ -58,14 +63,16 @@
       <button class="app add" onclick={() => (dialogs.addApp = true)}><span class="tile plus"><Icon name="plus" size={16} /></span><span>{t('앱 추가')}</span></button>
     </div>
     {#if install?.isolation === 'none'}
-      <p class="note warn"><Icon name="alert" size={13} /> {t('이 앱은 데이터 폴더를 나눌 방법을 모릅니다. 모든 인스턴스가 같은 로그인을 씁니다. 앱 설정에서 --user-data-dir 지원을 켤 수 있어요.')}</p>
+      <p class="note warn"><Icon name="alert" size={13} /> {install.adapter === 'custom'
+          ? t('이 앱은 데이터 폴더를 나눌 방법을 모릅니다. 모든 인스턴스가 같은 로그인을 씁니다. 앱 설정에서 --user-data-dir 지원을 켤 수 있어요.')
+          : t('이 앱은 로그인 정보를 데이터 폴더 밖에 둡니다. 인스턴스를 더 만들어도 같은 계정으로 열려요.')}</p>
     {/if}
   </div>
 
   <label class="field">
     <span class="lb">{t('별명')}</span>
     <!-- svelte-ignore a11y_autofocus -->
-    <input class="input" bind:value={alias} {placeholder} autofocus onkeydown={(e) => e.key === 'Enter' && create()} />
+    <input class="input" bind:value={alias} {placeholder} autofocus onkeydown={(e) => e.key === 'Enter' && !e.isComposing && create()} />
   </label>
 
   <div class="field">
@@ -89,17 +96,17 @@
         <div>{t('앱 기본 프로필 사용')}</div>
         <div class="faint small">{t('평소 쓰던 로그인 그대로. 끄면 새 폴더를 만들어 따로 로그인해요.')}</div>
       </div>
-      <Switch checked={useDefault} onchange={(v) => (useDefault = v)} />
+      <Switch label={t('앱 기본 프로필 사용')} checked={useDefault} onchange={(v) => (useDefault = v)} />
     </div>
   {/if}
   <div class="opt">
     <div>{t('만들고 바로 실행')}</div>
-    <Switch checked={launchNow} onchange={(v) => (launchNow = v)} />
+    <Switch label={t('만들고 바로 실행')} checked={launchNow} onchange={(v) => (launchNow = v)} />
   </div>
 
   {#snippet footer()}
     <button class="btn" onclick={close}>{t('취소')}</button>
-    <button class="btn primary" disabled={!install || busy} onclick={create}>{t('만들기')}</button>
+    <AsyncButton class="btn primary" disabled={!install} {busy} run={create}>{t('만들기')}</AsyncButton>
   {/snippet}
 </Modal>
 

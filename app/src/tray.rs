@@ -1,7 +1,7 @@
 //! Tray icon: left click opens the quick panel (or the main window), right click shows a menu
 //! with every instance so one can be started without opening any window.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -80,6 +80,10 @@ fn menu(app: &AppHandle, core: &Core) -> tauri::Result<Menu<Wry>> {
 static CLICK_GEN: AtomicU64 = AtomicU64::new(0);
 static LAST_DOUBLE: Mutex<Option<Instant>> = Mutex::new(None);
 
+/// The quick panel was open when the button went down. Pressing the tray icon takes the focus from
+/// the panel, which closes it, so by the time the button is up it would look closed and open again.
+static QUICK_AT_PRESS: AtomicBool = AtomicBool::new(false);
+
 fn double_click_ms() -> u64 {
     #[cfg(windows)]
     {
@@ -111,7 +115,11 @@ fn on_tray(app: &AppHandle, event: TrayIconEvent) {
             *LAST_DOUBLE.lock() = Some(Instant::now());
             run_action(app, &s.tray_double_click, None);
         }
+        TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Down, .. } => {
+            QUICK_AT_PRESS.store(crate::windows::quick_open_or_just_closed(app), Ordering::SeqCst);
+        }
         TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } => {
+            let was_open = QUICK_AT_PRESS.swap(false, Ordering::SeqCst);
             if LAST_DOUBLE.lock().map(|t| t.elapsed() < Duration::from_millis(600)).unwrap_or(false) {
                 return;
             }
@@ -120,6 +128,9 @@ fn on_tray(app: &AppHandle, event: TrayIconEvent) {
             let size = rect.size.to_physical::<f64>(scale);
             let anchor = Some((pos.x, pos.y, size.width, size.height));
             let action = s.tray_left_click.clone();
+            if was_open && matches!(action.as_str(), "quick" | "popup") {
+                return crate::windows::hide(app, "quick");
+            }
             if s.tray_double_click == "none" {
                 return run_action(app, &action, anchor);
             }

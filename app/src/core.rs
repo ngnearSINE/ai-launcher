@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,8 +34,18 @@ pub struct RunInfo {
     pub exe: Option<PathBuf>,
 }
 
+impl RunInfo {
+    /// Whether the windows would show the same thing: helper processes come and go all the time
+    /// without anything on screen changing.
+    pub fn looks_like(&self, other: &RunInfo) -> bool {
+        self.main_pids == other.main_pids && self.exe == other.exe
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Runtime {
+    /// The first process scan is done, so an empty `by_instance` really means "nothing runs".
+    pub scanned: bool,
     pub by_instance: HashMap<String, RunInfo>,
     pub pid_index: HashMap<u32, String>,
 }
@@ -57,6 +67,8 @@ pub struct Core {
     monitor_tx: Mutex<Sender<()>>,
     pub monitor_rx: Mutex<Option<Receiver<()>>>,
     save_gen: AtomicU64,
+    saving: AtomicBool,
+    broadcasting: Mutex<()>,
 }
 
 impl Core {
@@ -86,6 +98,8 @@ impl Core {
             monitor_tx: Mutex::new(tx),
             monitor_rx: Mutex::new(Some(rx)),
             save_gen: AtomicU64::new(0),
+            saving: AtomicBool::new(false),
+            broadcasting: Mutex::new(()),
         })
     }
 
@@ -126,14 +140,20 @@ impl Core {
     }
 
     /// Runs `f` on the catalog, saves it, and broadcasts. `structural` also rebuilds the tray
-    /// menu and re-registers hotkeys (instances or settings changed).
+    /// menu (instances or settings changed). When `f` or saving fails the catalog is put back, so
+    /// what the windows show is always what is on disk.
     pub fn mutate<T>(&self, structural: bool, f: impl FnOnce(&mut StoreFile) -> Result<T, String>) -> Result<T, String> {
         let out = {
             let mut store = self.store.lock();
-            let out = f(&mut store.data)?;
-            store.data.settings.sanitize();
-            store.save().map_err(|e| e.to_string())?;
-            out
+            let before = store.data.clone();
+            let out = f(&mut store.data).and_then(|out| {
+                store.data.settings.sanitize();
+                store.save().map(|()| out).map_err(|e| e.to_string())
+            });
+            if out.is_err() {
+                store.data = before;
+            }
+            out?
         };
         self.changed(structural);
         self.wake_monitor();
@@ -142,13 +162,23 @@ impl Core {
 
     /// Saves a little later, coalescing bursts (e.g. dragging the floating launcher).
     pub fn save_soon(self: &Arc<Self>) {
-        let gen = self.save_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.save_gen.fetch_add(1, Ordering::SeqCst);
+        if self.saving.swap(true, Ordering::SeqCst) {
+            return; // the waiting saver picks this change up
+        }
         let me = self.clone();
-        std::thread::spawn(move || {
+        std::thread::spawn(move || loop {
+            let gen = me.save_gen.load(Ordering::SeqCst);
             std::thread::sleep(Duration::from_millis(700));
-            if me.save_gen.load(Ordering::SeqCst) == gen {
-                let _ = me.store.lock().save();
+            if me.save_gen.load(Ordering::SeqCst) != gen {
+                continue; // still changing
             }
+            // Cleared before saving: a change from here on starts its own saver.
+            me.saving.store(false, Ordering::SeqCst);
+            if let Err(e) = me.store.lock().save() {
+                log::warn!("save: {e}");
+            }
+            return;
         });
     }
 
@@ -160,6 +190,9 @@ impl Core {
     }
 
     pub fn broadcast(&self) {
+        // One at a time: two threads could otherwise send their snapshots in the wrong order and
+        // leave the windows showing the older one.
+        let _order = self.broadcasting.lock();
         let snap = crate::snapshot::build(self);
         let _ = self.app.emit("state", &snap);
     }
@@ -300,13 +333,25 @@ impl Core {
         Ok(())
     }
 
+    /// Starts the instances marked to start with the launcher. Waits for the first process scan and
+    /// leaves the ones already running alone: after a restart of the launcher only (an update, a
+    /// crash) they are still open, and starting them again would pull their windows forward.
     pub fn launch_autostart_instances(self: &Arc<Self>) {
-        let ids: Vec<String> = self.store.lock().data.instances.iter().filter(|i| i.launch.autostart).map(|i| i.id.clone()).collect();
-        for id in ids {
-            if let Err(e) = self.launch(&id) {
-                log::warn!("autostart {id}: {e}");
+        let me = self.clone();
+        std::thread::spawn(move || {
+            for _ in 0..50 {
+                if me.runtime.read().scanned {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
             }
-        }
+            let ids: Vec<String> = me.store.lock().data.instances.iter().filter(|i| i.launch.autostart).map(|i| i.id.clone()).collect();
+            for id in ids.iter().filter(|id| me.run_info(id).is_none()) {
+                if let Err(e) = me.launch(id) {
+                    log::warn!("autostart {id}: {e}");
+                }
+            }
+        });
     }
 
     /// Launches the Claude instance with the most headroom (lowest of its 5-hour and weekly use).

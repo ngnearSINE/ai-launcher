@@ -133,7 +133,7 @@ impl AppAdapter for WebAppAdapter {
         args.push("--no-default-browser-check".into());
         if ctx.env.os == Os::Linux {
             // Lets the dock tell instances apart and match a per-instance .desktop entry.
-            args.push(format!("--class=AiLauncher-{}", instance.id));
+            args.push(format!("--class={}", crate::catalog::window_class(&instance.id)));
         }
         args.extend(instance.launch.args.iter().cloned());
         Ok(LaunchPlan { program: browser.exe.clone(), args, env: instance.launch.env.clone(), cwd: None })

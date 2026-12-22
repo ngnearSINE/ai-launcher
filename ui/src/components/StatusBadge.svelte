@@ -24,7 +24,7 @@
   const ring = $derived(inst.running || starting || !!level)
 </script>
 
-<span class="wrap" style:--sz="{size}px">
+<span class="wrap" class:ringed={rings.length > 0}>
   <Avatar {inst} {size} {rings} />
   {#if !badge}
     <!-- the caller shows state its own way -->
@@ -57,6 +57,11 @@
     place-items: center;
     border-radius: 50%;
     background: var(--knock, var(--bg-solid));
+  }
+  /* The rings already reach the edge of the cell: stay inside it, or the badge is cut off. */
+  .ringed .badge {
+    right: -2px;
+    bottom: -2px;
   }
   .dot {
     width: 7px;

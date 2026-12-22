@@ -41,5 +41,11 @@ pub fn init(dir: &Path) {
     let logger: &'static FileLogger = Box::leak(Box::new(FileLogger { file: Mutex::new(file), level }));
     if log::set_logger(logger).is_ok() {
         log::set_max_level(level);
+        // Release builds abort on a panic and have no console: without this a crash leaves no trace.
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            log::error!("panic: {info}");
+            previous(info);
+        }));
     }
 }

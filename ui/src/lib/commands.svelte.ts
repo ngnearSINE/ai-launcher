@@ -3,13 +3,13 @@
 // command-center contributions (id, group, rank, keywords, visibility, run) so more sources —
 // or, later, plugins — can register the same way.
 import { api } from './api'
-import { bringForward, deleteInstance, edit, launch, launchBestClaude, newInstance, openSettings, quitInstance, reveal, toggleFavorite } from './actions'
+import { addApp, bringForward, deleteInstance, edit, launch, launchBestClaude, newInstance, openHelp, openSettings, quitInstance, refreshUsage, restart, reveal, toggleFavorite } from './actions'
 import { t } from './i18n.svelte'
 import { keysOf } from './keymap.svelte'
 import { PAGES } from './pages'
-import { appName, dialogs, installationOf, run, settings, THEMES, ui, visibleInstances, type ThemeId } from './state.svelte'
+import { appName, installationOf, run, settings, THEMES, ui, visibleInstances, type ThemeId } from './state.svelte'
 import type { Instance } from './types'
-import { bestClaude, mainOrg, windowsOf } from './usage'
+import { bestClaude, longLabel, mainOrg, windowsOf } from './usage'
 import { sidebarOrder } from './sidebar.svelte'
 
 export type Group = 'recommend' | 'instances' | 'actions' | 'instanceOps' | 'theme' | 'settings'
@@ -66,7 +66,7 @@ export function commands(where: 'main' | 'quick'): Cmd[] {
   const list = [...shown, ...visibleInstances().filter((i) => !shown.includes(i))].filter((i) => where === 'main' || !i.advanced.hiddenInQuick)
   const out: Cmd[] = []
 
-  const best = bestClaude(list, s)
+  const best = bestClaude(list)
   if (best && list.filter((i) => installationOf(i)?.adapter === 'claude').length > 1) {
     const { w5, ww } = windowsOf(mainOrg(best), s)
     const word = s.usageValue === 'used' ? t('사용') : t('남음')
@@ -74,7 +74,7 @@ export function commands(where: 'main' | 'quick'): Cmd[] {
       id: 'recommend:claude',
       group: 'recommend',
       title: t('지금 여유 있는 Claude: {name}', { name: best.alias }),
-      subtitle: [w5 && `${t('5시간')} ${Math.round(w5.shown)}% ${word}`, ww && `${t('주간')} ${Math.round(ww.shown)}% ${word}`].filter(Boolean).join(' · '),
+      subtitle: [w5 && `${t('5시간')} ${Math.round(w5.shown)}% ${word}`, ww && `${longLabel(ww.q)} ${Math.round(ww.shown)}% ${word}`].filter(Boolean).join(' · '),
       inst: best,
       keywords: ['best', 'claude', '추천', '여유'],
       run: () => launchBestClaude(),
@@ -95,7 +95,7 @@ export function commands(where: 'main' | 'quick'): Cmd[] {
     })
     const ops: Omit<Cmd, 'group' | 'query' | 'inst'>[] = []
     if (inst.running) {
-      ops.push({ id: `restart:${inst.id}`, title: t('{name} 다시 시작', { name: inst.alias }), icon: 'refresh', run: () => run(api.restart(inst.id)) })
+      ops.push({ id: `restart:${inst.id}`, title: t('{name} 다시 시작', { name: inst.alias }), icon: 'refresh', run: () => restart(inst) })
       ops.push({ id: `quit:${inst.id}`, title: t('{name} 강제 종료', { name: inst.alias }), icon: 'power', danger: true, run: () => quitInstance(inst) })
     }
     ops.push({ id: `folder:${inst.id}`, title: t('{name} 프로필 폴더 열기', { name: inst.alias }), icon: 'folder', run: () => run(api.openProfile(inst.id)) })
@@ -111,7 +111,7 @@ export function commands(where: 'main' | 'quick'): Cmd[] {
 
   out.push(
     { id: 'new', group: 'actions', title: t('새 인스턴스'), icon: 'plus', shortcut: keysOf('newInstance'), run: () => newInstance() },
-    { id: 'addApp', group: 'actions', title: t('앱 추가…'), icon: 'layers', query: true, keywords: ['app', 'install'], run: () => (where === 'main' ? (dialogs.addApp = true) : openSettings('apps')) },
+    { id: 'addApp', group: 'actions', title: t('앱 추가…'), icon: 'layers', query: true, keywords: ['app', 'install'], run: addApp },
     { id: 'floatSettings', group: 'actions', title: t('플로팅 바 설정'), icon: 'float', query: true, keywords: ['float', 'floating', 'magnet'], run: () => openSettings('float') },
     s.floatDocked
       ? { id: 'floatUndock', group: 'actions', title: t('플로팅 바를 작업 표시줄에서 떼기'), icon: 'float', query: true, keywords: ['float', 'taskbar', 'dock'], run: () => api.floatUndock() }
@@ -124,9 +124,9 @@ export function commands(where: 'main' | 'quick'): Cmd[] {
           keywords: ['float', 'horizontal', 'vertical'],
           run: () => run(api.updateSettings({ floatOrientation: s.floatOrientation === 'vertical' ? 'horizontal' : 'vertical' })),
         },
-    { id: 'refresh', group: 'actions', title: t('사용량 모두 새로고침'), icon: 'refresh', keywords: ['usage', 'refresh'], run: () => run(api.refreshUsage(), t('새로 고치는 중이에요')) },
+    { id: 'refresh', group: 'actions', title: t('사용량 모두 새로고침'), icon: 'refresh', keywords: ['usage', 'refresh'], run: () => refreshUsage() },
     { id: 'settings', group: 'actions', title: t('설정'), icon: 'settings', shortcut: keysOf('settings'), run: () => openSettings() },
-    { id: 'help', group: 'actions', title: t('단축키 보기'), icon: 'keyboard', shortcut: keysOf('help'), query: where === 'quick', run: () => (where === 'main' ? (ui.help = true) : openHelp()) },
+    { id: 'help', group: 'actions', title: t('단축키 보기'), icon: 'keyboard', shortcut: keysOf('help'), query: where === 'quick', run: openHelp },
     { id: 'quitApp', group: 'actions', title: t('런처 종료'), icon: 'power', query: true, keywords: ['quit', 'exit'], run: () => api.quitApp() },
   )
   if (where === 'main') {
@@ -148,10 +148,6 @@ export function commands(where: 'main' | 'quick'): Cmd[] {
     out.push({ id: `settings:${p.id}`, group: 'settings', title: `${t('설정')} › ${p.label()}`, icon: p.icon, query: true, run: () => openSettings(p.id) })
   }
   return out
-}
-
-function openHelp() {
-  openSettings('shortcuts')
 }
 
 export function toggleRail() {

@@ -486,6 +486,16 @@ pub fn refit_docked(w: &WebviewWindow, core: &Arc<Core>, l: &FloatLayout, attemp
     start_follower(w.app_handle());
 }
 
+/// The marks `anchor` needs. The strip's usual place (against the notification area) and a free
+/// place need no landmarks, and without those this is a few window calls instead of a walk
+/// through the taskbar's UI Automation tree (tens of milliseconds, in Explorer too).
+fn marks_for(anchor: DockAnchor, tb: isize, sp: &TaskbarSpace) -> DockMarks {
+    match anchor {
+        DockAnchor::Tray | DockAnchor::Free => DockMarks { icons: None, widgets: None, tray: sp.right, others: tb_dock::others(tb) },
+        _ => fresh_marks(tb, sp),
+    }
+}
+
 /// Moves the docked strip beside its anchor if the taskbar changed under it (apps opened or
 /// closed, tray icons, another app's docked window). Reads the taskbar through UI Automation:
 /// call off the window thread.
@@ -498,9 +508,10 @@ fn follow_once(app: &AppHandle) {
     let Some(hwnd) = app.get_webview_window("float").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize) else { return };
     let (Some(tb), Some((x, width))) = (tb_dock::parent_taskbar(hwnd), tb_dock::docked_span(hwnd)) else { return };
     let Some(sp) = tb_dock::space(tb) else { return };
-    let marks = fresh_marks(tb, &sp);
+    let anchor = DockAnchor::parse(&s.float_dock_anchor);
+    let marks = marks_for(anchor, tb, &sp);
     let free = (s.float_dock_x as f64 * scale_of(&sp)).round() as i32;
-    let want = slot_x(DockAnchor::parse(&s.float_dock_anchor), free, width, &marks, gap(&sp));
+    let want = slot_x(anchor, free, width, &marks, gap(&sp));
     if want != x && !DRAGGING.load(Ordering::SeqCst) {
         tb_dock::place_docked(hwnd, want, width);
     }

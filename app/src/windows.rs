@@ -85,20 +85,21 @@ fn quick_window(app: &AppHandle) -> Option<WebviewWindow> {
 /// the centre of the monitor under the cursor.
 pub fn show_quick(app: &AppHandle, anchor: Option<(f64, f64, f64, f64)>) {
     let Some(w) = quick_window(app) else { return };
-    let scale = w.scale_factor().unwrap_or(1.0);
-    let (qw, qh) = (QUICK_W * scale, QUICK_H * scale);
     let point = match anchor {
         Some((x, y, _, _)) => (x, y),
         None => app.cursor_position().map(|p| (p.x, p.y)).unwrap_or((0.0, 0.0)),
     };
     if let Ok(Some(m)) = app.monitor_from_point(point.0, point.1) {
+        // The scale of the screen it opens on, not of the one it was last shown on.
+        let scale = m.scale_factor();
+        let (qw, qh) = (QUICK_W * scale, QUICK_H * scale);
         let area = m.work_area();
         let (ax, ay) = (area.position.x as f64, area.position.y as f64);
         let (aw, ah) = (area.size.width as f64, area.size.height as f64);
         let (x, y) = match anchor {
             Some((tx, ty, tw, _th)) => {
                 let margin = 12.0 * scale;
-                let x = (tx + tw / 2.0 - qw / 2.0).clamp(ax + margin, ax + aw - qw - margin);
+                let x = (tx + tw / 2.0 - qw / 2.0).min(ax + aw - qw - margin).max(ax + margin);
                 // Above a bottom taskbar, below a top one.
                 let y = if ty > ay + ah / 2.0 { ay + ah - qh - margin } else { ay + margin };
                 (x, y)
@@ -110,6 +111,14 @@ pub fn show_quick(app: &AppHandle, anchor: Option<(f64, f64, f64, f64)>) {
     let _ = w.emit("quick-opened", ());
     let _ = w.show();
     let _ = w.set_focus();
+}
+
+/// When the quick panel last closed because it lost the focus.
+static QUICK_LOST_FOCUS: parking_lot::Mutex<Option<std::time::Instant>> = parking_lot::Mutex::new(None);
+
+pub fn quick_open_or_just_closed(app: &AppHandle) -> bool {
+    app.get_webview_window("quick").is_some_and(|w| w.is_visible().unwrap_or(false))
+        || QUICK_LOST_FOCUS.lock().is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(300))
 }
 
 pub fn toggle_quick(app: &AppHandle, anchor: Option<(f64, f64, f64, f64)>) {
@@ -190,7 +199,7 @@ pub fn sync_float(app: &AppHandle, core: &Arc<Core>) {
         refit_float(&w, core);
         return;
     }
-    let mut b = WebviewWindowBuilder::new(app, "float", WebviewUrl::App("index.html".into()))
+    let b = WebviewWindowBuilder::new(app, "float", WebviewUrl::App("index.html".into()))
         .title("AI Launcher")
         .inner_size(64.0, 200.0)
         .decorations(false)
@@ -204,9 +213,6 @@ pub fn sync_float(app: &AppHandle, core: &Arc<Core>) {
         .disable_drag_drop_handler()
         .focused(false)
         .visible(true);
-    if let Some((x, y)) = s.float_position {
-        b = b.position(x as f64, y as f64);
-    }
     match b.build() {
         Ok(w) => {
             let _ = w.set_zoom(float_zoom(&s));
@@ -222,8 +228,13 @@ pub fn sync_float(app: &AppHandle, core: &Arc<Core>) {
                 // Already on the window's thread, inside the move loop.
                 launcher_platform::win::magnet::on_moving(move |x, y| crate::dock::on_float_moving(&app_moving, x, y));
             }
-            if s.float_position.is_none() {
-                place_float_default(&w, 64.0, 200.0);
+            // Physical pixels, as saved. The builder's own `position` takes logical ones, which moved
+            // the strip on every start on a screen that is not at 100 %.
+            match s.float_position {
+                Some((x, y)) => {
+                    let _ = w.set_position(PhysicalPosition::new(x, y));
+                }
+                None => place_float_default(&w, 64.0, 200.0),
             }
         }
         Err(e) => log::warn!("float window: {e}"),
@@ -241,6 +252,14 @@ fn place_float_default(w: &WebviewWindow, width: f64, height: f64) {
         let y = a.position.y + (a.size.height as i32 - ph) / 2;
         let _ = w.set_position(PhysicalPosition::new(x, y));
     }
+}
+
+/// Puts the floating strip back at its first place ("reset position").
+pub fn reset_float_position(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("float") else { return };
+    let Ok(size) = w.outer_size() else { return };
+    let scale = w.scale_factor().unwrap_or(1.0);
+    place_float_default(&w, size.width as f64 / scale, size.height as f64 / scale);
 }
 
 /// The page's new shape (items added, orientation changed…).
@@ -328,7 +347,6 @@ fn refit_float(w: &WebviewWindow, core: &Arc<Core>) {
         let _ = w.set_position(PhysicalPosition::new(x, y));
     }
 }
-
 
 /// A size change we did not make: the user is dragging a corner (scale) or an end (cells).
 /// While it lasts the page zoom follows the thickness live; once it settles the result is saved
@@ -467,6 +485,9 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
             hide(app, "main");
         }
         ("quick", WindowEvent::Focused(false)) => {
+            if window.is_visible().unwrap_or(false) {
+                *QUICK_LOST_FOCUS.lock() = Some(std::time::Instant::now());
+            }
             let _ = window.hide();
         }
         ("float", WindowEvent::Moved(_)) if core.settings().float_docked => {}

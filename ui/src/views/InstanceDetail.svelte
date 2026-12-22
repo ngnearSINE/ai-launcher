@@ -3,13 +3,14 @@
   // first), and while it runs how much memory it uses. Editing stays in the side panel (F2).
   import { onDestroy } from 'svelte'
   import { api } from '../lib/api'
-  import { copyText, edit, instanceMenu, primary, quitInstance, setHiddenInFloat } from '../lib/actions'
+  import { copyText, edit, instanceMenu, primary, quitInstance, refreshUsage, restart, setHiddenInFloat } from '../lib/actions'
   import { ago, bytes } from '../lib/format'
   import { t } from '../lib/i18n.svelte'
   import { keysOf } from '../lib/keymap.svelte'
   import { installationOf, run, ui, visibleOrgs } from '../lib/state.svelte'
   import type { Instance } from '../lib/types'
   import { cliNote, cliOf, hasUsage, isLaunching, needsText, usageErrorText } from '../lib/usage'
+  import AsyncButton from '../components/AsyncButton.svelte'
   import Icon from '../components/Icon.svelte'
   import StatusBadge from '../components/StatusBadge.svelte'
   import UsageWindow from '../components/UsageWindow.svelte'
@@ -24,17 +25,20 @@
   const why = $derived(needsText(inst))
   const email = $derived(usage?.report?.email ?? '')
   const cli = $derived(cliOf(inst.usageKind))
+  // `inst` is a new object on every update from the launcher; the readings below only depend on these.
+  const id = $derived(inst.id)
+  const running = $derived(inst.running)
+  const restarting = $derived(!!ui.restarting[inst.id])
 
   // Memory is read only while this pane shows a running instance (no polling otherwise).
   let stats = $state<{ memory: number; processes: number } | null>(null)
   let timer: ReturnType<typeof setInterval> | undefined
   $effect(() => {
-    const id = inst.id
-    const running = inst.running
+    const of = id
     clearInterval(timer)
     stats = null
     if (!running) return
-    const load = () => api.instanceStats(id).then((x) => (stats = x)).catch(() => (stats = null))
+    const load = () => api.instanceStats(of).then((x) => (stats = x)).catch(() => (stats = null))
     load()
     timer = setInterval(load, 5000)
   })
@@ -42,7 +46,6 @@
 
   let size = $state<number | null>(null)
   $effect(() => {
-    const id = inst.id
     size = null
     api.profileSize(id).then((n) => (size = n)).catch(() => (size = null))
   })
@@ -63,11 +66,11 @@
   </header>
   <div class="acts">
       <button class="btn primary" disabled={!install?.present || isLaunching(inst)} onclick={() => primary(inst)}>
-        {#if inst.running}<Icon name="focus" size={14} /> {t('앞으로 가져오기')}{:else if isLaunching(inst)}{t('여는 중…')}{:else}<Icon name="play" size={11} /> {t('실행')}{/if}
+        {#if isLaunching(inst)}{t('여는 중…')}{:else if inst.running}<Icon name="focus" size={14} /> {t('앞으로 가져오기')}{:else}<Icon name="play" size={11} /> {t('실행')}{/if}
       </button>
       {#if inst.running}
-        <button class="btn" onclick={() => run(api.restart(inst.id))}><Icon name="refresh" size={14} /> {t('다시 시작')}</button>
-        <button class="btn danger" onclick={() => quitInstance(inst)}><Icon name="power" size={14} /> {t('종료')}</button>
+        <AsyncButton class="btn" icon="refresh" iconSize={14} busy={restarting} run={() => restart(inst)}>{t('다시 시작')}</AsyncButton>
+        <button class="btn danger" onclick={() => quitInstance(inst)}><Icon name="power" size={14} /> {t('강제 종료')}</button>
       {/if}
       <button class="btn" onclick={() => edit(inst)} title={keysOf('edit')}><Icon name="sliders" size={14} /> {t('편집')}</button>
       <button class="icon-btn" aria-label={t('더 보기')} onclick={(e) => instanceMenu(e, inst)}><Icon name="more" size={18} /></button>
@@ -85,11 +88,13 @@
     <div class="notice">
       <Icon name="alert" size={16} />
       <span>{why}{cli ? ` — ${t('터미널에서 {cli}에 로그인하면 사용량이 다시 보여요', { cli: cli.name })}` : install?.present && hasUsage(inst) ? ` — ${t('앱을 열어 로그인하면 사용량이 다시 보여요')}` : ''}</span>
-      {#if install?.present && !cli}<button class="btn sm" onclick={() => primary(inst)}>{t('앱 열기')}</button>{/if}
+      {#if install?.present && !cli}<button class="btn sm" disabled={isLaunching(inst)} onclick={() => primary(inst)}>{t('앱 열기')}</button>{/if}
+      {#if install?.present && hasUsage(inst)}<AsyncButton busy={usage?.status === 'loading'} icon="refresh" run={() => refreshUsage(inst.id)}>{t('다시 확인')}</AsyncButton>{/if}
     </div>
   {/if}
 
-  {#if hasUsage(inst)}
+  <!-- Signed out: the notice above says it all, an empty usage section would only repeat it. -->
+  {#if hasUsage(inst) && !(why && install?.present)}
     <section>
       <div class="sec-head">
         <h2>{t('사용량')}</h2>
@@ -102,9 +107,7 @@
         {/if}
         <span class="grow"></span>
         {#if usage?.report}<span class="faint small">{t('{time} 갱신', { time: ago(usage.report.fetchedAt, ui.now) })}</span>{/if}
-        <button class="icon-btn sm" title={t('새로고침')} aria-label={t('새로고침')} disabled={!inst.effective.usageEnabled || usage?.status === 'loading'} onclick={() => run(api.refreshUsage(inst.id))}>
-          <span class:spin={usage?.status === 'loading'}><Icon name="refresh" size={14} /></span>
-        </button>
+        <AsyncButton class="icon-btn sm" icon="refresh" iconSize={14} title={t('새로고침')} label={t('새로고침')} disabled={!inst.effective.usageEnabled} busy={usage?.status === 'loading'} run={() => refreshUsage(inst.id)} />
       </div>
       {#if !inst.effective.usageEnabled}
         <p class="faint">{t('이 인스턴스는 사용량 조회가 꺼져 있어요. 편집 → 고급에서 켤 수 있어요.')}</p>
@@ -264,10 +267,6 @@
   .small {
     font-size: var(--fs-12);
   }
-  .spin {
-    display: grid;
-    animation: spin 900ms linear infinite;
-  }
   .orgs {
     display: inline-flex;
     gap: 2px;
@@ -284,7 +283,7 @@
     color: var(--text-2);
   }
   .orgs button.on {
-    background: var(--surface-solid);
+    background: var(--thumb);
     color: var(--text);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
   }
@@ -355,6 +354,7 @@
   .facts {
     display: grid;
     grid-template-columns: 120px 1fr;
+    align-items: baseline;
     gap: 10px 16px;
     margin: 0;
     font-size: var(--fs-13);

@@ -358,6 +358,17 @@ pub fn ctx<'a>(data: &'a StoreFile, env: &'a Env) -> Ctx<'a> {
     Ctx { env, installations: &data.installations }
 }
 
+/// Taskbar identity (AppUserModelID) of an instance's windows on Windows.
+pub fn window_app_id(instance_id: &str) -> String {
+    format!("AiLauncher.{instance_id}")
+}
+
+/// Window class of a web app instance on Linux, as started with it and named in its `.desktop`
+/// file.
+pub fn window_class(instance_id: &str) -> String {
+    format!("AiLauncher-{instance_id}")
+}
+
 /// Effective per-instance switches (instance override, else global setting).
 pub struct Effective {
     pub taskbar_separate: bool,
@@ -478,5 +489,39 @@ mod tests {
         let ctx = ctx(&data, &e);
         let plan = reg.get("claude").unwrap().launch_plan(&data.installations[0], &n, &ctx).unwrap();
         assert!(plan.args[0].starts_with("--user-data-dir="));
+    }
+
+    #[test]
+    fn app_with_shared_sign_in_gets_no_folder_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = env(dir.path());
+        // Gemini for Windows: a stub next to app-<version>\resources\app.asar.
+        let gemini = e.local.join("Google").join("Gemini");
+        std::fs::create_dir_all(gemini.join("app-1.29.2").join("resources")).unwrap();
+        std::fs::write(gemini.join("Gemini.exe"), b"").unwrap();
+        std::fs::write(gemini.join("app-1.29.2").join("resources").join("app.asar"), b"").unwrap();
+
+        let reg = Registry::standard();
+        let mut data = StoreFile::default();
+        let r = sync(&mut data, &reg, &e);
+        assert!(r.added_installations.contains(&"electron:gemini".to_string()));
+        let install = data.installations.iter().find(|i| i.id == "electron:gemini").unwrap().clone();
+        let adapter = reg.get("electron").unwrap();
+        assert_eq!(adapter.isolation(&install), crate::adapter::Isolation::None);
+        assert_eq!(adapter.default_profile_dir(&install, &e), Some(e.config.join("Gemini")));
+
+        let first = data.instances.iter().find(|i| i.installation_id == "electron:gemini").unwrap().clone();
+        assert!(first.profile.is_default());
+        assert_eq!(cli_choice(&data, &reg, &first), Some(UsageKind::Antigravity));
+        // A second card is the same account: no folder is made and no switch is passed.
+        let second = create_instance(&mut data, &reg, &e, "electron:gemini", "Work", None, false).unwrap();
+        assert!(second.profile.is_default());
+        let plan = adapter.launch_plan(&install, &second, &ctx(&data, &e)).unwrap();
+        assert_eq!(plan.program, gemini.join("Gemini.exe"));
+        assert!(plan.args.is_empty());
+        // The real process is app-<version>\Gemini.exe "<stub>": the stub path is its only argument.
+        let m = adapter.matcher(&install, &first, &ctx(&data, &e));
+        assert!(m.matches("Gemini.exe", None, &[gemini.join("Gemini.exe").display().to_string()], Os::Windows));
+        assert!(!m.matches("Gemini.exe", None, &["--type=renderer".into()], Os::Windows));
     }
 }

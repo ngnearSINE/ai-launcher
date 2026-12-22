@@ -9,10 +9,10 @@
   // Mirrors tokens.css (sidebar, content, row, text, own accent if the theme has one).
   const P: Record<Exclude<ThemeId, 'system'>, { side: string; pane: string; row: string; fg: string; accent?: string }> = {
     light: { side: '#f1f1f3', pane: '#ffffff', row: '#e4e4e7', fg: '#18181b' },
-    dark: { side: '#151517', pane: '#1b1b1d', row: '#3f3f43', fg: '#f4f4f5' },
+    dark: { side: '#151515', pane: '#1b1b1b', row: '#404040', fg: '#f4f4f4' },
     claude: { side: '#1f1f1e', pane: '#262624', row: '#4a4946', fg: '#f5f4ef', accent: '#d97757' },
     midnight: { side: '#0d121d', pane: '#121826', row: '#343d52', fg: '#eef2f9' },
-    black: { side: '#000000', pane: '#000000', row: '#2b2b2d', fg: '#f5f5f5' },
+    black: { side: '#000000', pane: '#000000', row: '#2c2c2c', fg: '#f5f5f5' },
   }
 </script>
 

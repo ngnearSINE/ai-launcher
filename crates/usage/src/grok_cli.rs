@@ -9,12 +9,13 @@
 //! shared by Grok's apps) and the plain one (a monthly allowance, when the plan has one).
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use crate::cli::{self, CliAccount};
+use crate::http;
+use crate::json::time;
 use crate::model::*;
 
 const BILLING: &str = "https://cli-chat-proxy.grok.com/v1/billing";
@@ -61,10 +62,6 @@ fn read_session() -> Result<Session, UsageError> {
 pub fn account() -> Option<CliAccount> {
     let s = read_session().ok()?;
     Some(CliAccount { email: s.email, plan: String::new() })
-}
-
-fn time(v: &Value) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(v.as_str()?).ok().map(|t| t.with_timezone(&Utc))
 }
 
 fn num(v: &Value) -> Option<f64> {
@@ -151,24 +148,8 @@ pub fn parse_monthly(raw: &Value) -> Option<Quota> {
 }
 
 async fn get(client: &reqwest::Client, s: &Session, url: &str) -> Result<Value, UsageError> {
-    let res = client
-        .get(url)
-        .bearer_auth(&s.token)
-        .header("x-xai-token-auth", "xai-grok-cli")
-        .header("accept", "application/json")
-        .timeout(Duration::from_secs(8))
-        .send()
-        .await
-        .map_err(|e| UsageError::Network(e.without_url().to_string()))?;
-    match res.status().as_u16() {
-        429 => {
-            let wait = res.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(300);
-            Err(UsageError::RateLimited(wait))
-        }
-        401 | 403 => Err(UsageError::SessionExpired),
-        s if !(200..300).contains(&s) => Err(UsageError::Http(s)),
-        _ => res.json::<Value>().await.map_err(|_| UsageError::Format("grok billing".into())),
-    }
+    let req = client.get(url).bearer_auth(&s.token).header("x-xai-token-auth", "xai-grok-cli");
+    http::json(req, "grok billing").await.map_err(http::signed_out)
 }
 
 /// Usage of the account the Grok CLI is signed in to.

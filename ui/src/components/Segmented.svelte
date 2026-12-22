@@ -1,8 +1,11 @@
 <script lang="ts" generics="T extends string">
-  let { value, options, onchange, size = 'md' }: { value: T; options: { value: T; label: string }[]; onchange: (v: T) => void; size?: 'sm' | 'md' } = $props()
+  import { rowLabel } from './rowLabel'
+
+  let { value, options, onchange, size = 'md', fill = false }: { value: T; options: { value: T; label: string }[]; onchange: (v: T) => void; size?: 'sm' | 'md'; fill?: boolean } = $props()
+  const row = rowLabel()
 </script>
 
-<div class="seg {size}" role="radiogroup">
+<div class="seg {size}" class:fill role="radiogroup" aria-label={row?.()}>
   {#each options as o (o.value)}
     <button role="radio" aria-checked={o.value === value} class:on={o.value === value} onclick={() => onchange(o.value)}>{o.label}</button>
   {/each}
@@ -15,6 +18,12 @@
     gap: 2px;
     border-radius: 8px;
     background: var(--well);
+  }
+  /* The width it is given, shared evenly. */
+  .fill {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
   }
   button {
     border: 0;
@@ -32,8 +41,14 @@
     padding: 0 8px;
     font-size: var(--fs-11);
   }
+  .fill button {
+    padding: 0 4px;
+  }
+  button:hover:not(.on) {
+    color: var(--text);
+  }
   button.on {
-    background: var(--surface-solid);
+    background: var(--thumb);
     color: var(--text);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
   }

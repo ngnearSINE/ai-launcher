@@ -18,14 +18,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use launcher_core::catalog::effective;
+use launcher_core::catalog::{effective, window_app_id};
+use launcher_core::Instance;
 use launcher_platform::badge;
 use launcher_platform::win::{process_app_id, short_path, taskbar as tb, watcher, windows as w};
 use parking_lot::Mutex;
 
 use crate::core::Core;
-
-pub const APP_ID_PREFIX: &str = "AiLauncher.";
 
 /// hwnd → signature of what the launcher last wrote ("-" = left alone / restored).
 static APPLIED: Mutex<Option<HashMap<isize, String>>> = Mutex::new(None);
@@ -38,10 +37,6 @@ pub fn needs_restart() -> HashSet<String> {
 
 fn icon_resource(p: &Path) -> String {
     format!("{},0", short_path(p).display())
-}
-
-pub fn app_id(instance_id: &str) -> String {
-    format!("{APP_ID_PREFIX}{instance_id}")
 }
 
 pub fn relaunch_command(instance_id: &str) -> String {
@@ -59,16 +54,29 @@ pub fn start_watcher(core: Arc<Core>) {
     });
 }
 
+/// The app's executable: of the running process (the real one behind a Store alias), else as
+/// installed.
+pub fn app_exe(core: &Core, inst: &Instance) -> Option<PathBuf> {
+    core.run_info(&inst.id).and_then(|r| r.exe).or_else(|| {
+        let store = core.store.lock();
+        store.data.installations.iter().find(|i| i.id == inst.installation_id).map(|i| i.exe.clone())
+    })
+}
+
 /// Badge icon (`.ico`) for an instance: the app's icon with the instance colour, cached by colour.
+/// A plain tile standing in for an icon that cannot be read has a name of its own, so it never
+/// takes the place of the real one later.
 pub fn badge_icon(core: &Core, instance_id: &str, color: &str, exe: Option<&Path>) -> Option<PathBuf> {
-    let path = core.icons_dir().join(format!("{instance_id}-{}.ico", color.trim_start_matches('#').to_lowercase()));
+    let named = |kind: &str| core.icons_dir().join(format!("{instance_id}-{}{kind}.ico", color.trim_start_matches('#').to_lowercase()));
+    let path = named("");
     if path.is_file() {
         return Some(path);
     }
     let rgb = badge::parse_hex(color);
-    let base = exe
-        .and_then(|e| launcher_platform::win::icon::extract_rgba(e, 0, 256))
-        .unwrap_or_else(|| badge::plain_tile(256, rgb));
+    let (base, path) = match exe.and_then(|e| launcher_platform::win::icon::extract_rgba(e, 0, 256)) {
+        Some(icon) => (icon, path),
+        None => (badge::plain_tile(256, rgb), named("-tile")),
+    };
     badge::write_ico(&base, rgb, &path).ok().map(|_| path)
 }
 
@@ -83,14 +91,14 @@ fn desired(core: &Core, instance_id: &str) -> Option<tb::WindowIdentity> {
     if !eff.taskbar_separate {
         return None;
     }
-    let exe = core.run_info(instance_id).and_then(|r| r.exe);
+    let exe = app_exe(core, &inst);
     let icon = if eff.taskbar_badge {
         badge_icon(core, &inst.id, &inst.color, exe.as_deref()).map(|p| icon_resource(&p))
     } else {
         exe.as_deref().map(icon_resource)
     };
     Some(tb::WindowIdentity {
-        app_id: app_id(&inst.id),
+        app_id: window_app_id(&inst.id),
         relaunch_command: eff.relaunch_through_launcher.then(|| relaunch_command(&inst.id)),
         display_name: inst.alias.clone(),
         icon,

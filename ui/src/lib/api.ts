@@ -11,7 +11,7 @@ export const api = {
   closeWindows: (id: string) => invoke<boolean>('close_windows', { id }),
   quit: (id: string) => invoke<number>('quit', { id }),
   restart: (id: string) => invoke<void>('restart', { id }),
-  createInstance: (a: { installationId: string; alias: string; color?: string; groupId?: string | null; useDefault?: boolean; launchNow?: boolean }) =>
+  createInstance: (a: { installationId: string; alias: string; color?: string; groupId?: string | null; useDefault?: boolean }) =>
     invoke<string>('create_instance', a),
   updateInstance: (id: string, patch: Patch<Instance>) => invoke<void>('update_instance', { id, patch }),
   duplicateInstance: (id: string) => invoke<string>('duplicate_instance', { id }),
@@ -27,7 +27,8 @@ export const api = {
   rescan: () => invoke<void>('rescan'),
   updateSettings: (patch: Partial<Settings>) => invoke<void>('update_settings', { patch }),
   resetSettings: () => invoke<void>('reset_settings'),
-  refreshUsage: (id?: string) => invoke<void>('refresh_usage', { id }),
+  /** Resolves to when it is read next if the service is still refusing (rate limit), else null. */
+  refreshUsage: (id?: string) => invoke<string | null>('refresh_usage', { id }),
   cliUsageAccount: (source: string) => invoke<CliAccount | null>('cli_usage_account', { source }),
   openProfile: (id: string) => invoke<void>('open_profile', { id }),
   openConfigDir: () => invoke<void>('open_config_dir'),
@@ -40,18 +41,18 @@ export const api = {
   launchBestClaude: () => invoke<string>('launch_best_claude'),
   quitApp: () => invoke<void>('quit_app'),
   appIcons: () => invoke<Record<string, string>>('app_icons'),
-  /** The floating strip's shape at 100 % (logical px); the launcher sizes the window. */
-  /** Pulls the floating strip out of the taskbar; `drag` keeps it following the held mouse. */
   /** Starts resizing the floating strip from the cursor (see `magnet::begin_resize`). */
   floatResize: (dir: string) => invoke<void>('float_resize', { dir }),
   /** Docked strip's handle pressed: it follows the mouse along the taskbar, or out of it. */
   floatGrab: () => invoke<void>('float_grab'),
+  /** Pulls the floating strip out of the taskbar. */
   floatUndock: () => invoke<void>('float_undock'),
+  /** The floating strip's shape at 100 % (logical px); the launcher sizes the window. */
   fitFloat: (layout: {
     vertical: boolean; fixed: number; cell: number; across: number; total: number
     floatVertical: boolean; floatFixed: number; floatAcross: number; dockFixed: number; dockAcross: number
   }) => invoke<void>('fit_float', { layout }),
-  addInstalledWebApp:(appId: string) => invoke<string>('add_installed_web_app', { appId }),
+  addInstalledWebApp: (appId: string) => invoke<string>('add_installed_web_app', { appId }),
   instanceStats: (id: string) => invoke<{ memory: number; processes: number }>('instance_stats', { id }),
   checkUpdate: () => invoke<void>('check_update'),
   installUpdate: () => invoke<boolean>('install_update'),

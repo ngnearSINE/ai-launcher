@@ -13,8 +13,19 @@
     const block = (e: MouseEvent) => {
       if (!(e.target as HTMLElement).closest('input, textarea')) e.preventDefault()
     }
+    // Enter runs a button at once, without the pressed look a click or Space gives it.
+    const press = (e: KeyboardEvent) => {
+      const b = e.key === 'Enter' && !e.repeat ? (e.target as HTMLElement).closest?.('button') : null
+      if (!b) return
+      b.dataset.pressed = ''
+      setTimeout(() => delete b.dataset.pressed, 120)
+    }
     addEventListener('contextmenu', block)
-    return () => removeEventListener('contextmenu', block)
+    addEventListener('keydown', press, true)
+    return () => {
+      removeEventListener('contextmenu', block)
+      removeEventListener('keydown', press, true)
+    }
   })
 </script>
 

@@ -1,13 +1,13 @@
 <script lang="ts">
   import { flip } from 'svelte/animate'
   import { api } from '../lib/api'
-  import { instanceMenuItems, openSettings, primary, setHiddenInFloat } from '../lib/actions'
+  import { instanceMenuItems, newInstance, openSettings, primary, setHiddenInFloat } from '../lib/actions'
   import { t } from '../lib/i18n.svelte'
   import { pct, until } from '../lib/format'
   import { popupNative } from '../lib/nativeMenu'
   import { reducedMotion, run, settings, ui, visibleInstances } from '../lib/state.svelte'
   import { createSortable, mergeOrder } from '../lib/sortable.svelte'
-  import { cliNote, levelOf, mainOrg, longLabel, ringBox, ringWindows, windowsOf } from '../lib/usage'
+  import { cliNote, isLaunching, levelOf, mainOrg, longLabel, ringBox, ringWindows, windowsOf } from '../lib/usage'
   import type { Instance } from '../lib/types'
   import StatusBadge from '../components/StatusBadge.svelte'
   import Icon from '../components/Icon.svelte'
@@ -136,10 +136,13 @@
     if (ww) parts.push(`${longLabel(ww.q)} ${pct(ww.shown)} ${word}${ww.q.resetsAt ? ` · ${until(ww.q.resetsAt, ui.now)}` : ''}`)
     const note = cliNote(inst)
     if (note) parts.push(note)
-    if (inst.running) parts.push(t('실행 중'))
+    if (isLaunching(inst)) parts.push(t('여는 중…'))
+    else if (inst.running) parts.push(t('실행 중'))
     return parts.join('\n')
   }
-  const click = primary
+  const emptyText = $derived(
+    !all.length ? t('새 인스턴스') : s.floatRunningOnly ? t('실행 중인 인스턴스가 없어요 · 눌러서 설정 열기') : t('모든 아이콘을 숨겨 두었어요 · 눌러서 설정 열기'),
+  )
   const openMain = () => api.showWindow('main')
   const hotkey = $derived(s.floatHotkeyEnabled ? ` (${s.floatHotkey})` : '')
 
@@ -213,12 +216,18 @@
             data-sort-id={inst.id}
             animate:flip={{ duration: reducedMotion() ? 0 : 200 }}
             onpointerdown={(e) => sorter.down(e, inst.id)}
-            onclick={() => click(inst)}
+            onclick={() => primary(inst)}
             oncontextmenu={(e) => itemMenu(e, inst)}
             title={s.floatTips ? tip(inst) : inst.alias}
+            aria-label={inst.alias}
           >
             <StatusBadge {inst} size={ICON} rings={rings(inst)} badge={s.floatBadges} />
             {#if !s.floatBadges}<i class="run"></i>{/if}
+          </button>
+        {:else}
+          <!-- Nothing to show: the one cell left says why and leads to where it is changed. -->
+          <button class="cell none" title={emptyText} aria-label={emptyText} onclick={() => (all.length ? openSettings('float') : newInstance())}>
+            <Icon name={all.length ? 'eye-off' : 'plus'} size={18} />
           </button>
         {/each}
       </div>
@@ -382,6 +391,8 @@
     flex: 0 0 var(--cell);
     width: var(--cell);
     height: var(--cell);
+    /* The browser's own button padding would push the usage rings off centre and out of view. */
+    padding: 0;
     display: grid;
     place-items: center;
     border: 0;
@@ -392,6 +403,15 @@
   .cell:hover {
     background: var(--surface-hover);
     transform: scale(1.04);
+  }
+  .cell:active {
+    transform: scale(0.95);
+  }
+  .cell:focus-visible {
+    outline-offset: -3px;
+  }
+  .cell.none {
+    color: var(--text-3);
   }
   /* Dock-style running indicator below the icon. */
   .run {

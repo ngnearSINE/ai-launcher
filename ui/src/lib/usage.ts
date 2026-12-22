@@ -26,10 +26,16 @@ export interface Win {
   paceWarn: boolean
 }
 
-export function win(q: Quota, s: Settings, now = Date.now()): Win {
-  const used = Math.max(0, Math.min(100, q.usedPercent))
+function isOver(q: Quota, now: number): boolean {
+  return !!q.resetsAt && Date.parse(q.resetsAt) <= now
+}
+
+export function win(q: Quota, s: Settings, now = ui.now): Win {
+  // Past its reset the window has started over, whatever the last reading said.
+  const over = isOver(q, now)
+  const used = over ? 0 : Math.max(0, Math.min(100, q.usedPercent))
   const left = 100 - used
-  const len = LEN[q.kind] ?? null
+  const len = over ? null : (LEN[q.kind] ?? null)
   const resetMs = q.resetsAt ? Math.max(0, Date.parse(q.resetsAt) - now) : null
   const elapsed = len && resetMs !== null ? Math.max(0.02, Math.min(1, 1 - resetMs / len)) : null
   const rate = elapsed && len ? used / (elapsed * len) : 0
@@ -52,13 +58,14 @@ export function win(q: Quota, s: Settings, now = Date.now()): Win {
 }
 
 /** The line under a usage bar: the countdown first (what you act on), or — only under a pace
- *  warning (half or less left and running out well before the reset) — when it runs out. */
-/** `short` drops "at this rate" for narrow table cells; the bar's colour and pace tick carry it. */
-export function windowNote(w: Win, now = Date.now(), short = false): string {
+ *  warning (half or less left and running out well before the reset) — when it runs out.
+ *  `short` drops "at this rate" for narrow table cells; the bar's colour and pace tick carry it. */
+export function windowNote(w: Win, now = ui.now, short = false): string {
   if (w.paceWarn && w.emptyMs !== null) {
     const time = until(new Date(now + w.emptyMs).toISOString(), now)
     return short ? t('{time} 뒤 바닥나요', { time }) : t('지금 속도면 {time} 뒤 바닥나요', { time })
   }
+  if (isOver(w.q, now)) return t('초기화됐어요')
   if (w.q.resetsAt) return t('{time} 뒤 초기화', { time: until(w.q.resetsAt, now) })
   return ''
 }
@@ -110,10 +117,12 @@ export function statusOf(inst: Instance, s: Settings): Status {
 export function needsText(inst: Instance): string | null {
   const install = installationOf(inst)
   if (!install?.present) return t('앱을 찾을 수 없어요')
+  // With older numbers still on screen the usage section says it, next to them.
+  if (!inst.effective.usageEnabled || inst.usage?.report) return null
   const code = inst.usage?.error?.code
   const cli = cliOf(inst.usageKind)
   if (cli && code === 'notSignedIn') return t('{cli} 로그인이 필요해요', { cli: cli.name })
-  if (cli && code === 'sessionExpired' && !inst.usage?.report) return t('{cli} 로그인이 만료됐어요', { cli: cli.name })
+  if (cli && code === 'sessionExpired') return t('{cli} 로그인이 만료됐어요', { cli: cli.name })
   if (code === 'notSignedIn') return t('로그인이 필요해요')
   if (code === 'sessionExpired') return t('세션이 만료됐어요')
   if (code === 'accountUnknown') return t('계정을 확인할 수 없어요')
@@ -154,11 +163,12 @@ export function usageErrorText(e: UsageError | null | undefined, nextAt?: string
 }
 
 /** The Claude instance with the most headroom, by the launcher's score (the same one
- *  `launch_best_claude` uses). Instances without numbers count as half used. */
-export function bestClaude(list: Instance[], _s: Settings, except?: string): Instance | undefined {
+ *  `launch_best_claude` uses). Instances without numbers count as half used; when every account
+ *  is used up there is nothing to recommend. */
+export function bestClaude(list: Instance[]): Instance | undefined {
   const score = (i: Instance) => i.headroom ?? 50
   return list
-    .filter((i) => i.id !== except && installationOf(i)?.adapter === 'claude' && installationOf(i)?.present)
+    .filter((i) => installationOf(i)?.adapter === 'claude' && installationOf(i)?.present && score(i) < 100)
     .reduce<Instance | undefined>((best, i) => (!best || score(i) < score(best) ? i : best), undefined)
 }
 
@@ -168,8 +178,9 @@ export function shortLeft(inst: Instance, s: Settings): { text: string; level: '
   return w ? { text: `${Math.round(w.shown)}%`, level: levelOf(w, s) } : { text: '', level: '' }
 }
 
+/** Starting, or on its way back from a restart. */
 export function isLaunching(inst: Instance): boolean {
-  return !inst.running && !!ui.launching[inst.id]
+  return !!ui.restarting[inst.id] || (!inst.running && !!ui.launching[inst.id])
 }
 
 /** The organisation shown first for an instance (respecting its org filter). */

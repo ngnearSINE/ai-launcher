@@ -12,6 +12,7 @@
     x: 'M6 6l12 12M18 6L6 18',
     minus: 'M5 12h14',
     square: 'M6 6h12v12H6z',
+    restore: 'M5 9h10v10H5zM9 9V5h10v10h-4',
     refresh: 'M20 11a8 8 0 0 0-14.7-4.3L4 8M4 4v4h4M4 13a8 8 0 0 0 14.7 4.3L20 16M20 20v-4h-4',
     folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
     copy: 'M9 9h10v10H9zM5 15V5h10',

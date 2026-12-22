@@ -146,7 +146,7 @@ pub fn build(core: &Core) -> Snapshot {
                 shown_orgs: shown,
                 usage_kind: launcher_core::catalog::usage_kind(data, &core.registry, inst),
                 cli_choice: launcher_core::catalog::cli_choice(data, &core.registry, inst),
-                app_id: format!("AiLauncher.{}", inst.id),
+                app_id: launcher_core::catalog::window_app_id(&inst.id),
                 taskbar_needs_restart: restart.contains(&inst.id),
                 instance: inst.clone(),
             }

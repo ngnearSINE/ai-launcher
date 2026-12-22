@@ -2,21 +2,13 @@
   import type { Snippet } from 'svelte'
   import Icon from './Icon.svelte'
   import { t } from '../lib/i18n.svelte'
+  import { layer } from '../lib/layer'
 
   let { title, width = 460, onclose, children, footer }: { title: string; width?: number; onclose: () => void; children: Snippet; footer?: Snippet } = $props()
-
-  function key(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      e.stopPropagation()
-      onclose()
-    }
-  }
 </script>
 
-<svelte:window onkeydown={key} />
-
 <div class="scrim" role="presentation" onmousedown={(e) => e.target === e.currentTarget && onclose()}>
-  <div class="modal" role="dialog" aria-modal="true" aria-label={title} style:width="{width}px">
+  <div class="modal" role="dialog" aria-modal="true" aria-label={title} tabindex="-1" style:width="{width}px" use:layer={onclose}>
     <header>
       <h2>{title}</h2>
       <button class="icon-btn sm" aria-label={t('닫기')} onclick={onclose}><Icon name="x" size={16} /></button>
@@ -45,6 +37,7 @@
     background: var(--surface-solid);
     border: 1px solid var(--line);
     box-shadow: var(--shadow-pop);
+    outline: none;
     animation: pop 200ms var(--ease);
   }
   header {
@@ -68,16 +61,5 @@
     justify-content: flex-end;
     gap: 8px;
     padding: 12px 20px 18px;
-  }
-  @keyframes fade {
-    from {
-      opacity: 0;
-    }
-  }
-  @keyframes pop {
-    from {
-      opacity: 0;
-      transform: translateY(6px) scale(0.98);
-    }
   }
 </style>

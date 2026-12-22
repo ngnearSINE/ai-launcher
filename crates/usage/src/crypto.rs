@@ -13,13 +13,14 @@ fn b64(s: &str) -> Result<Vec<u8>, UsageError> {
     base64::engine::general_purpose::STANDARD.decode(s.trim()).map_err(|_| UsageError::Decrypt("base64".into()))
 }
 
-/// Decrypts a base64 `v10`/`v11` blob stored by the app whose data folder is `profile_dir`.
-pub fn decrypt_os_crypt(profile_dir: &Path, encoded: &str) -> Result<Vec<u8>, UsageError> {
+/// Decrypts a base64 `v10`/`v11` blob stored by `app` (the name its keyring entry is under on
+/// Linux) in its data folder `profile_dir`.
+pub fn decrypt_os_crypt(app: &str, profile_dir: &Path, encoded: &str) -> Result<Vec<u8>, UsageError> {
     let blob = b64(encoded)?;
     if blob.len() < 3 || !(blob.starts_with(b"v10") || blob.starts_with(b"v11")) {
         return Err(UsageError::Decrypt("prefix".into()));
     }
-    imp::decrypt(profile_dir, &blob)
+    imp::decrypt(app, profile_dir, &blob)
 }
 
 #[cfg(windows)]
@@ -42,7 +43,7 @@ mod imp {
         }
     }
 
-    pub fn decrypt(profile_dir: &Path, blob: &[u8]) -> Result<Vec<u8>, UsageError> {
+    pub fn decrypt(_app: &str, profile_dir: &Path, blob: &[u8]) -> Result<Vec<u8>, UsageError> {
         let state = std::fs::read(profile_dir.join("Local State")).map_err(|_| UsageError::Decrypt("local-state".into()))?;
         let state: serde_json::Value = serde_json::from_slice(&state).map_err(|_| UsageError::Decrypt("local-state".into()))?;
         let wrapped = state["os_crypt"]["encrypted_key"].as_str().ok_or(UsageError::Decrypt("key-missing".into()))?;
@@ -107,8 +108,8 @@ sys.stdout.write(base64.b64encode(pw.encode('utf8')).decode())
         b64(&String::from_utf8_lossy(&out.stdout))
     }
 
-    pub fn decrypt(_profile_dir: &Path, blob: &[u8]) -> Result<Vec<u8>, UsageError> {
-        let password = if blob.starts_with(b"v10") { b"peanuts".to_vec() } else { keyring_password("Claude")? };
+    pub fn decrypt(app: &str, _profile_dir: &Path, blob: &[u8]) -> Result<Vec<u8>, UsageError> {
+        let password = if blob.starts_with(b"v10") { b"peanuts".to_vec() } else { keyring_password(app)? };
         let mut key = [0u8; 16];
         pbkdf2::pbkdf2_hmac::<sha1::Sha1>(&password, b"saltysalt", 1, &mut key);
         let mut buf = blob[3..].to_vec();

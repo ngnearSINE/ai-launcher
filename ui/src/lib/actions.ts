@@ -5,13 +5,35 @@ import { api } from './api'
 import { t } from './i18n.svelte'
 import { keysOf } from './keymap.svelte'
 import { pageOf } from './pages'
-import { confirmBox, dialogs, dismissToast, goPage, installationOf, openMenu, run, settings, toast, ui, type MenuItem } from './state.svelte'
+import { confirmBox, dialogs, dismissToast, goPage, installationOf, instanceById, openMenu, run, settings, toast, ui, type MenuItem } from './state.svelte'
 import type { Instance } from './types'
 
+/** A second click this soon after the first is the same launch, not another one. */
+const RELAUNCH_MS = 3000
+
+/** Starts the instance and spins its status ring until the process shows up. */
+export async function start(id: string) {
+  if (Date.now() - (ui.launching[id] ?? 0) < RELAUNCH_MS) return
+  ui.launching[id] = Date.now()
+  if ((await run(api.launch(id))) === undefined) delete ui.launching[id]
+}
+
+/** Runs the app again even while it is running (some apps open another window for that). */
 export async function launch(inst: Instance) {
-  if (!inst.running) ui.launching[inst.id] = Date.now()
-  const r = await run(api.launch(inst.id))
-  if (r === undefined) delete ui.launching[inst.id]
+  if (inst.running) await run(api.launch(inst.id))
+  else await start(inst.id)
+}
+
+export async function restart(inst: Instance) {
+  if (ui.restarting[inst.id]) return
+  ui.restarting[inst.id] = Date.now()
+  if ((await run(api.restart(inst.id))) === undefined) delete ui.restarting[inst.id]
+}
+
+/** Reads usage again (one instance, or all). Says when, if the service is holding us off. */
+export async function refreshUsage(id?: string) {
+  const until = await run(api.refreshUsage(id))
+  if (until) toast(t('서비스가 요청을 잠시 막았어요. {n}분 뒤에 다시 읽어요', { n: Math.max(1, Math.ceil((Date.parse(until) - Date.now()) / 60_000)) }), 'warn')
 }
 
 /** Brings a running instance's window forward; says so when no window could be reached. */
@@ -19,19 +41,22 @@ export async function bringForward(inst: Instance) {
   if ((await run(api.focus(inst.id))) === false) toast(t('{name} 창을 앞으로 가져오지 못했어요', { name: inst.alias }), 'error')
 }
 
-/** The one primary action: bring it forward when running, start it otherwise. */
+/** The one primary action: bring it forward when running, start it otherwise. An instance whose
+ *  app is gone shows its page, which says so. */
 export function primary(inst: Instance) {
-  if (!installationOf(inst)?.present) return
+  if (!inst.running && !installationOf(inst)?.present) return reveal(inst)
   if (inst.running) bringForward(inst)
   else launch(inst)
 }
 
 export async function quitInstance(inst: Instance) {
   if (settings().confirmQuitInstance) {
+    // The strip is too small for a dialog and the quick panel closes as soon as it is used.
+    if (ui.label !== 'main') return inMain('quit', inst.id, () => {})
     const r = await confirmBox({
-      title: t('{name} 종료', { name: inst.alias }),
+      title: t('{name} 강제 종료', { name: inst.alias }),
       message: t('이 인스턴스의 모든 프로세스를 끝냅니다. 저장하지 않은 작업은 사라질 수 있어요.'),
-      confirm: t('종료'),
+      confirm: t('강제 종료'),
       danger: true,
     })
     if (!r.ok) return
@@ -105,7 +130,7 @@ function inMain(kind: string, payload: unknown, here: () => void) {
   if (ui.label === 'main') return here()
   emitTo('main', 'ui-action', { kind, payload })
   api.showWindow('main')
-  api.hideWindow(ui.label === 'quick' ? 'quick' : '')
+  if (ui.label === 'quick') api.hideWindow('quick')
 }
 
 export function edit(inst: Instance) {
@@ -129,12 +154,12 @@ export async function copyText(text: string, done: string) {
   }
 }
 
-/** Right-click / ⋯ menu for an instance. `compact` drops the editing entries (quick/float). */
 /** Shows or hides the instance on the floating strip (the main window can always bring it back). */
 export function setHiddenInFloat(inst: Instance, hidden: boolean) {
   run(api.updateInstance(inst.id, { advanced: { ...inst.advanced, hiddenInFloat: hidden } }), hidden ? t('플로팅에서 숨겼어요') : t('플로팅에 다시 표시해요'))
 }
 
+/** Right-click / ⋯ menu for an instance. `compact` drops the editing entries (quick/float). */
 export function instanceMenu(e: MouseEvent, inst: Instance, compact = false) {
   e.preventDefault()
   openMenu(e, instanceMenuItems(inst, compact))
@@ -148,7 +173,7 @@ export function instanceMenuItems(inst: Instance, compact = false): MenuItem[] {
       ? { label: t('앞으로 가져오기'), icon: 'focus', hint: keysOf('launch'), action: () => bringForward(inst) }
       : { label: t('실행'), icon: 'play', hint: keysOf('launch'), action: () => launch(inst), disabled: !install?.present },
     { label: t('창 닫기'), icon: 'x', disabled: !inst.running, action: () => run(api.closeWindows(inst.id)) },
-    { label: t('다시 시작'), icon: 'refresh', disabled: !inst.running, action: () => run(api.restart(inst.id)) },
+    { label: t('다시 시작'), icon: 'refresh', disabled: !inst.running, action: () => restart(inst) },
     { label: t('강제 종료'), icon: 'power', danger: true, disabled: !inst.running, action: () => quitInstance(inst) },
     { sep: true },
   ]
@@ -167,7 +192,7 @@ export function instanceMenuItems(inst: Instance, compact = false): MenuItem[] {
   } else {
     items.push({ label: t('자세히 보기'), icon: 'app', action: () => reveal(inst) })
   }
-  if (inst.usageKind) items.push({ label: t('사용량 새로고침'), icon: 'refresh', action: () => run(api.refreshUsage(inst.id)) })
+  if (inst.usageKind) items.push({ label: t('사용량 새로고침'), icon: 'refresh', action: () => refreshUsage(inst.id) })
   items.push({ label: t('프로필 폴더 열기'), icon: 'folder', action: () => run(api.openProfile(inst.id)) })
   if (!compact) {
     if (inst.profileDir) items.push({ label: t('프로필 경로 복사'), icon: 'copy', action: () => copyText(inst.profileDir!, t('경로를 복사했어요')) })
@@ -191,6 +216,14 @@ export function newInstance(installationId?: string) {
   inMain('new', installationId ?? null, () => (dialogs.newInstance = installationId ?? true))
 }
 
+export function addApp() {
+  inMain('addApp', null, () => (dialogs.addApp = true))
+}
+
+export function openHelp() {
+  inMain('help', null, () => (ui.help = true))
+}
+
 /** Opens the main window at a settings page (any window may ask). */
 export function openSettings(page = 'general') {
   inMain('settings', page, () => goPage(pageOf(page)))
@@ -212,5 +245,11 @@ export function listenUiActions() {
     }
     if (kind === 'settings') goPage(pageOf(payload as string))
     if (kind === 'help') ui.help = true
+    if (kind === 'addApp') dialogs.addApp = true
+    if (kind === 'error') toast(String(payload), 'error', { duration: 6000 })
+    if (kind === 'quit') {
+      const inst = instanceById(String(payload))
+      if (inst) quitInstance(inst)
+    }
   })
 }

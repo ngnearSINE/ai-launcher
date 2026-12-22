@@ -49,17 +49,17 @@ pub fn create(core: &Core, id: &str, place: &str) -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let name = label(core, &inst);
     let path = match place {
-        "desktop" => dirs_desktop().ok_or("no-desktop")?.join(format!("{}.lnk", safe_name(&name))),
+        "desktop" => dirs::desktop_dir().ok_or("no-desktop")?.join(format!("{}.lnk", safe_name(&name))),
         _ => start_menu_path(core, &inst),
     };
     let eff = effective(&core.settings(), &inst);
-    let app_exe = core.run_info(id).and_then(|r| r.exe);
+    let app_exe = crate::taskbar::app_exe(core, &inst);
     let icon = if eff.taskbar_badge {
         crate::taskbar::badge_icon(core, &inst.id, &inst.color, app_exe.as_deref())
     } else {
         app_exe.clone()
     };
-    let app_id = crate::taskbar::app_id(&inst.id);
+    let app_id = launcher_core::catalog::window_app_id(&inst.id);
     let args = crate::cli::launch_args(&inst.id);
     shortcut::create(
         &path,
@@ -72,26 +72,6 @@ pub fn create(core: &Core, id: &str, place: &str) -> Result<PathBuf, String> {
         },
     )?;
     Ok(path)
-}
-
-#[cfg(windows)]
-fn dirs_desktop() -> Option<PathBuf> {
-    use windows_known_folder::desktop;
-    desktop()
-}
-
-#[cfg(windows)]
-mod windows_known_folder {
-    use std::path::PathBuf;
-    /// The real Desktop folder (follows OneDrive redirection).
-    pub fn desktop() -> Option<PathBuf> {
-        let out = std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; [Environment]::GetFolderPath('Desktop')"])
-            .output()
-            .ok()?;
-        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (!s.is_empty()).then(|| PathBuf::from(s))
-    }
 }
 
 #[cfg(not(windows))]
@@ -107,8 +87,8 @@ pub fn create(core: &Core, id: &str, place: &str) -> Result<PathBuf, String> {
         let store = core.store.lock();
         store.data.installations.iter().any(|i| i.id == inst.installation_id && i.adapter == "webapp")
     };
-    let class = format!("AiLauncher-{}", inst.id);
-    let args = vec!["launch".to_string(), inst.id.clone()];
+    let class = launcher_core::catalog::window_class(&inst.id);
+    let args: Vec<String> = crate::cli::launch_args(&inst.id).split(' ').map(String::from).collect();
     let entry = linux::DesktopEntry {
         file_stem: &format!("ai-launcher-{}", inst.id),
         name: &name,
@@ -120,8 +100,8 @@ pub fn create(core: &Core, id: &str, place: &str) -> Result<PathBuf, String> {
     };
     let path = linux::write_entry(&entry)?;
     if place == "desktop" {
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-        let target = home.join("Desktop").join(format!("ai-launcher-{}.desktop", inst.id));
+        // The user's own Desktop folder: its name follows the system language (~/바탕화면).
+        let target = dirs::desktop_dir().ok_or("no-desktop")?.join(format!("ai-launcher-{}.desktop", inst.id));
         std::fs::copy(&path, &target).map_err(|e| e.to_string())?;
         return Ok(target);
     }

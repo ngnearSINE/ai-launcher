@@ -12,10 +12,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use serde_json::Value;
 
 use crate::cli::{self, CliAccount};
+use crate::json::time;
 use crate::model::*;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -41,10 +42,6 @@ pub fn find_exe() -> Option<PathBuf> {
 /// Whether the CLI is installed. It keeps no account details that can be read locally.
 pub fn account() -> Option<CliAccount> {
     find_exe().map(|_| CliAccount::default())
-}
-
-fn time(v: &Value) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(v.as_str()?).ok().map(|t| t.with_timezone(&Utc))
 }
 
 fn used(bucket: &Value) -> Option<f64> {

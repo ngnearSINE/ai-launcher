@@ -17,9 +17,11 @@ fn escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('\n', " ")
 }
 
+/// One argument of an `Exec=` line. A bare `%` starts a field code there, so it is doubled.
 fn quote_arg(a: &str) -> String {
+    let a = &a.replace('%', "%%");
     if a.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:".contains(c)) {
-        a.to_string()
+        a.clone()
     } else {
         format!("\"{}\"", a.replace('\\', "\\\\").replace('"', "\\\"").replace('`', "\\`").replace('$', "\\$"))
     }
@@ -58,10 +60,6 @@ pub fn write_entry(e: &DesktopEntry) -> Result<PathBuf, String> {
     let path = dir.join(format!("{}.desktop", e.file_stem));
     std::fs::write(&path, body).map_err(|x| x.to_string())?;
     Ok(path)
-}
-
-pub fn remove_entry(file_stem: &str) {
-    let _ = std::fs::remove_file(applications_dir().join(format!("{file_stem}.desktop")));
 }
 
 /// `$XDG_DATA_HOME` first, then `$XDG_DATA_DIRS` (freedesktop defaults when unset) and the

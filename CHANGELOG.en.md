@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.0
+
+ChatGPT, Grok and Gemini usage can be read through a CLI sign-in, and the Gemini desktop app is found automatically. The whole launcher was reviewed to fix errors and respond faster.
+
+- Link this PC's CLI sign-in (Codex CLI, Grok CLI and Antigravity CLI respectively) to a ChatGPT, Grok or Gemini instance to see its usage. It is linked only when you pick it under Edit → Advanced → "Usage source", and the numbers are marked "CLI". They are the CLI's limits and can differ from the web chat's
+- The Gemini desktop app for Windows is registered automatically. Extra instances of it open the same account
+- Buttons look pressed the moment you press them; longer actions show progress where you clicked and can't be triggered twice
+- Usage is read from all services at once so it shows sooner, and the window no longer freezes during longer actions
+- Adding an app while creating an instance selects that app right away, and the new instance opens when it is made
+- When the floating bar has no icons to show, it says why and links to settings. If the bar is lost, settings can bring it back to its first place
+- When a service limits usage requests, the launcher says in how many minutes it will read again. Accounts with nothing left are no longer suggested
+- Secondary text is darker, and the dark theme now uses neutral greys
+- Fixed (Ubuntu): running windows could not be brought to the front on PCs without `wmctrl`
+- Fixed: the launcher could quit right after the computer started, auto-start launched instances that were already running, and limits past their reset time kept the old number
+- Fixed: Enter in the sidebar launching twice, Enter firing while composing Korean text, Esc closing several stacked windows, and unsaved input lost when closing the edit panel
+- Fixed: off-centre usage rings and clipped colour dots on the floating bar, and quick launch opening in the wrong place on monitors with different scaling
+
 ## 0.4.0
 
 The window is laid out like a settings window, and Cursor and Grok Bot usage now shows.
